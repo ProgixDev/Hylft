@@ -487,6 +487,8 @@
   },
   "workout": {
     "title": "Entraînement",
+    "quickStart": "Démarrage rapide",
+    "start": "Commencer",
     "startEmptyWorkout": "Démarrer un entraînement vide",
     "createRoutine": "Nouv. séance",
     "exploreRoutines": "Explorer les programmes",

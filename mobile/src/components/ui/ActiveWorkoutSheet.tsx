@@ -1,5 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import BottomSheet, {
+  BottomSheetFooter,
+  BottomSheetFooterProps,
   BottomSheetScrollView,
   BottomSheetTextInput,
 } from "@gorhom/bottom-sheet";
@@ -553,6 +555,40 @@ const ActiveWorkoutSheet = forwardRef<BottomSheet, ActiveWorkoutSheetProps>(
     const canStart = activeWorkout.exercises.length > 0;
     const isEmptyWorkout = !canStart;
 
+    // Rendered via footerComponent so it sticks to the sheet's visible bottom
+    // instead of the sheet's full height (which can extend past the container)
+    const renderFooter = (props: BottomSheetFooterProps) => (
+      <BottomSheetFooter {...props}>
+        <View style={styles.floatingStartWrap}>
+          <TouchableOpacity
+            activeOpacity={0.85}
+            disabled={!canStart}
+            onPress={handleStartSession}
+            style={[
+              styles.floatingStartBtn,
+              !canStart && styles.floatingStartBtnDisabled,
+            ]}
+          >
+            <Ionicons
+              name="play"
+              size={20}
+              color={
+                canStart ? theme.background.dark : theme.foreground.gray
+              }
+            />
+            <Text
+              style={[
+                styles.floatingStartText,
+                !canStart && { color: theme.foreground.gray },
+              ]}
+            >
+              {t("workout.start")}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </BottomSheetFooter>
+    );
+
     return (
       <>
         <BottomSheet
@@ -562,8 +598,11 @@ const ActiveWorkoutSheet = forwardRef<BottomSheet, ActiveWorkoutSheetProps>(
           enableDynamicSizing={false}
           enablePanDownToClose
           onClose={() => setIsExpanded(false)}
+          // Keep isExpanded in sync however the sheet moves
+          onChange={(index) => setIsExpanded(index >= 0)}
           backgroundStyle={styles.bottomSheetBackground}
           handleIndicatorStyle={styles.handleIndicator}
+          footerComponent={isEmptyWorkout ? undefined : renderFooter}
         >
           {/* ── Header ───────────────────────────────────────────────────── */}
           <View style={styles.header}>
@@ -740,36 +779,6 @@ const ActiveWorkoutSheet = forwardRef<BottomSheet, ActiveWorkoutSheetProps>(
             )}
           </BottomSheetScrollView>
 
-          {/* ── Floating Start Session button ──────────────────────────── */}
-          {!isEmptyWorkout && (
-            <View pointerEvents="box-none" style={styles.floatingStartWrap}>
-              <TouchableOpacity
-                activeOpacity={0.85}
-                disabled={!canStart}
-                onPress={handleStartSession}
-                style={[
-                  styles.floatingStartBtn,
-                  !canStart && styles.floatingStartBtnDisabled,
-                ]}
-              >
-                <Ionicons
-                  name="play"
-                  size={20}
-                  color={
-                    canStart ? theme.background.dark : theme.foreground.gray
-                  }
-                />
-                <Text
-                  style={[
-                    styles.floatingStartText,
-                    !canStart && { color: theme.foreground.gray },
-                  ]}
-                >
-                  {t("workout.start")}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          )}
         </BottomSheet>
 
         {/* ── Save workout modal ─────────────────────────────────────────── */}
@@ -882,10 +891,6 @@ const createStyles = (theme: Theme) =>
     scrollContent: { paddingHorizontal: 16, paddingBottom: 110, gap: 10 },
     scrollContentInlineActions: { paddingBottom: 28 },
     floatingStartWrap: {
-      position: "absolute",
-      left: 0,
-      right: 0,
-      bottom: 0,
       paddingHorizontal: 16,
       paddingTop: 10,
       paddingBottom: 24,
@@ -915,11 +920,11 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.background.darker,
     },
     floatingStartText: {
-      fontSize: 16,
-      fontFamily: FONTS.extraBold,
+      fontSize: 14,
+      fontFamily: FONTS.bold,
       color: theme.background.dark,
       textTransform: "uppercase",
-      letterSpacing: 1,
+      letterSpacing: 0.5,
     },
     // Stats
     statsGrid: { flexDirection: "row", gap: 8 },

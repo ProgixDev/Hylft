@@ -85,7 +85,13 @@ export default function Workout() {
   const togglePillStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: togglePos.value }],
   }));
-  const { startWorkout, startGuidedRoutine } = useActiveWorkout();
+  const {
+    startWorkout,
+    startGuidedRoutine,
+    activeWorkout,
+    guidedPlayer,
+    setIsExpanded,
+  } = useActiveWorkout();
   const { initCreation, initEditing } = useCreateRoutine();
   const scrollRef = useRef<ScrollView | null>(null);
 
@@ -124,6 +130,19 @@ export default function Workout() {
   };
 
   const handleStartEmptyWorkout = () => {
+    // A guided routine left via back gesture is still running; its sheet is
+    // hidden, so starting another workout would silently do nothing.
+    if (guidedPlayer) {
+      router.push("/workout-player" as any);
+      return;
+    }
+    // Don't overwrite an in-progress workout, just reopen it. Toggle through
+    // false so the sheet re-snaps even if isExpanded drifted to a stale true.
+    if (activeWorkout) {
+      setIsExpanded(false);
+      requestAnimationFrame(() => setIsExpanded(true));
+      return;
+    }
     startWorkout({
       id: `workout-${Date.now()}`,
       duration: 0,
@@ -194,7 +213,7 @@ export default function Workout() {
             <View style={styles.quickStartContent}>
               <View style={styles.quickStartBadge}>
                 <Ionicons name="flash" size={14} color="#FFD700" />
-                <Text style={styles.quickStartBadgeText}>QUICK START</Text>
+                <Text style={styles.quickStartBadgeText}>{t("workout.quickStart").toUpperCase()}</Text>
               </View>
               <Text style={styles.quickStartTitle}>
                 {t("workout.startEmptyWorkout")}

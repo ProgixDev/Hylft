@@ -147,8 +147,8 @@ const EFFORT_CONFIG: Record<
     layers: 3,
   },
   right: {
-    color: "#10B981",
-    bg: "rgba(16, 185, 129, 0.22)",
+    color: BLUE,
+    bg: "rgba(11, 125, 255, 0.22)",
     layers: 2,
   },
   easy: {

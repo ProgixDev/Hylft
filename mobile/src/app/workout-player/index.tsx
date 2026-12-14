@@ -377,7 +377,6 @@ export default function WorkoutPlayerScreen() {
 
         <ConfirmationModal
           visible={exitModalVisible}
-          variant="success"
           icon="flag"
           title={t("workoutPlayer.endWorkout")}
           message={t("workoutPlayer.endWorkoutConfirm")}

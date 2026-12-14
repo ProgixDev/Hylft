@@ -487,6 +487,8 @@
   },
   "workout": {
     "title": "Workout",
+    "quickStart": "Quick start",
+    "start": "Start",
     "startEmptyWorkout": "Start Empty Workout",
     "createRoutine": "New session",
     "exploreRoutines": "Explore Routines",
