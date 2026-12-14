@@ -1109,7 +1109,6 @@
     "markAsWarmup": "Mark as warm-up",
     "markAsWorking": "Mark as working set",
     "removeSet": "Remove Set",
-    "finish": "Finish",
     "noSets": "No sets logged yet",
     "seeExercise": "See exercise",
     "newWeightPR": "New personal record! You lifted heavier on {{exercise}}!",
@@ -2985,5 +2984,8 @@
     "title": "Choose your language",
     "subtitle": "You can change this later in settings",
     "continue": "Continue"
+  },
+  "offline": {
+    "banner": "Offline · your data stays on this phone"
   }
 }

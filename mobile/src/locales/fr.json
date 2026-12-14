@@ -1109,7 +1109,6 @@
     "markAsWarmup": "Marquer comme échauffement",
     "markAsWorking": "Marquer comme série de travail",
     "removeSet": "Supprimer la série",
-    "finish": "Terminer",
     "noSets": "Aucune série enregistrée",
     "seeExercise": "Voir l'exercice",
     "newWeightPR": "Nouveau record ! Tu as soulevé plus lourd au {{exercise}} !",
@@ -2985,5 +2984,8 @@
     "title": "Choisissez votre langue",
     "subtitle": "Vous pouvez le modifier plus tard dans les paramètres",
     "continue": "Continuer"
+  },
+  "offline": {
+    "banner": "Hors ligne · vos données restent sur le téléphone"
   }
 }

@@ -1,10 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Session, User } from "@supabase/supabase-js";
+import { isAuthRetryableFetchError, Session, User } from "@supabase/supabase-js";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { api } from "../services/api";
 import { clearAllCachedHistory } from "../services/foodHistoryCache";
+import { clearQueryCache } from "../services/queryClient";
 import { supabase } from "../services/supabase";
 
 export interface UserProfile {
@@ -45,9 +46,6 @@ interface AuthContextType {
 
 const ONBOARDING_KEY = "@hylift_onboarding_completed";
 const GET_STARTED_COMPLETED_KEY = "@hylift_get_started_completed";
-
-const AUTO_LOGIN_EMAIL = "medabderraouf.zouaid@gmail.com";
-const AUTO_LOGIN_PASSWORD = "Raouf2003@";
 
 const getStartedCompletedKey = (userId: string) =>
   `${GET_STARTED_COMPLETED_KEY}:${userId}`;
@@ -111,14 +109,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [session, refreshUserProfile]);
 
-  const clearLocalAuthState = async () => {
-    // Keep this scoped to Supabase auth keys so we do not wipe unrelated app data.
+  const getSupabaseAuthKeys = async () => {
     const keys = await AsyncStorage.getAllKeys();
-    const supabaseAuthKeys = keys.filter(
+    return keys.filter(
       (key) => key.startsWith("sb-") && key.includes("-auth-token"),
     );
+  };
+
+  const clearLocalAuthState = async () => {
+    // Keep this scoped to Supabase auth keys so we do not wipe unrelated app data.
+    const supabaseAuthKeys = await getSupabaseAuthKeys();
     if (supabaseAuthKeys.length > 0) {
       await AsyncStorage.multiRemove(supabaseAuthKeys);
+    }
+  };
+
+  // Offline with an expired access token, getSession() cannot refresh and
+  // returns no session. The stored session (and its refresh token) is still
+  // valid, so keep the user signed in from it; autoRefreshToken renews it once
+  // the network is back.
+  const readStoredSession = async (): Promise<Session | null> => {
+    try {
+      const [key] = (await getSupabaseAuthKeys()).filter(
+        (k) => k.endsWith("-auth-token"),
+      );
+      if (!key) return null;
+      const raw = await AsyncStorage.getItem(key);
+      const stored = raw ? (JSON.parse(raw) as Session) : null;
+      return stored?.user && stored.refresh_token ? stored : null;
+    } catch {
+      return null;
     }
   };
 
@@ -140,24 +160,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             await clearLocalAuthState();
             await supabase.auth.signOut({ scope: "local" });
             setSession(null);
+          } else if (isAuthRetryableFetchError(error)) {
+            // Network problem, not an auth problem: never sign out offline
+            console.warn("[Auth] Offline at startup, using stored session");
+            setSession(await readStoredSession());
           } else {
             throw error;
           }
-        } else if (s) {
-          setSession(s);
         } else {
-          console.log("[Auth] No session found, attempting auto-login...");
-          const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
-            email: AUTO_LOGIN_EMAIL,
-            password: AUTO_LOGIN_PASSWORD,
-          });
-          if (signInError) {
-            console.error("[Auth] Auto-login failed", signInError);
-            setSession(null);
-          } else if (signInData.session) {
-            console.log("[Auth] Auto-login successful");
-            setSession(signInData.session);
-          }
+          setSession(s);
         }
       } catch (err) {
         console.error("[Auth] Failed to restore session", err);
@@ -171,7 +182,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, s) => {
+    } = supabase.auth.onAuthStateChange((event, s) => {
+      // bootstrapSession owns the initial state; INITIAL_SESSION is null when
+      // offline with an expired token and would otherwise sign the user out.
+      if (event === "INITIAL_SESSION") return;
       setSession(s);
     });
 
@@ -239,6 +253,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = async () => {
     await supabase.auth.signOut();
     await clearAllCachedHistory();
+    await clearQueryCache();
   };
 
   const hasCompletedOnboarding = async () => {

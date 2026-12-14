@@ -7,6 +7,7 @@ import {
     useFonts,
 } from "@expo-google-fonts/inter";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
@@ -28,6 +29,7 @@ import { FontSizeProvider, useFontSize } from "../contexts/FontSizeContext";
 import { ThemeProvider, useTheme } from "../contexts/ThemeContext";
 import { TutorialTargetProvider } from "../contexts/TutorialTargetContext";
 
+import OfflineBanner from "../components/ui/OfflineBanner";
 import ProModal from "../components/ui/ProModal";
 import AppTutorialOverlay from "../components/onboarding/AppTutorialOverlay";
 import {
@@ -37,6 +39,8 @@ import {
 } from "../constants/tutorial";
 import { hasProEntitlement, initRevenueCat } from "../services/revenueCatBilling";
 import { clearPreloadCache, preloadAppData } from "../services/preloadCache";
+import { startNetworkMonitoring } from "../services/network";
+import { queryClient, startQuerySync } from "../services/queryClient";
 import { setupWorkoutNotificationChannel } from "../services/workoutNotification";
 
 SplashScreen.preventAutoHideAsync().catch(() => {
@@ -66,6 +70,8 @@ function AppContent() {
 
   useEffect(() => {
     setupWorkoutNotificationChannel().catch(() => {});
+    startNetworkMonitoring();
+    return startQuerySync();
   }, []);
 
   useEffect(() => {
@@ -311,6 +317,7 @@ function AppContent() {
           options={{ gestureEnabled: false, animation: "slide_from_bottom" }}
         />
       </Stack>
+      <OfflineBanner hidden={isFullBleedRoute || isGetStartedRoute} />
       <AppTutorialOverlay
         visible={showTutorial}
         onFinish={completeTutorial}
@@ -360,6 +367,7 @@ export default function RootLayout() {
   return (
     <View style={{ flex: 1 }}>
       <GestureHandlerRootView style={{ flex: 1 }}>
+        <QueryClientProvider client={queryClient}>
         <I18nProvider>
           <FontSizeProvider>
             <ThemeProvider>
@@ -383,6 +391,7 @@ export default function RootLayout() {
             </ThemeProvider>
           </FontSizeProvider>
         </I18nProvider>
+        </QueryClientProvider>
       </GestureHandlerRootView>
     </View>
   );

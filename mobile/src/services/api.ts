@@ -1,4 +1,12 @@
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { Platform } from "react-native";
+import {
+  AuthMissingError,
+  HttpError,
+  NetworkError,
+  reportOffline,
+  reportOnline,
+} from "./network";
 import { supabase } from "./supabase";
 import { getFoodByCodeOFF, searchFoodsOFF } from "./openFoodFactsApi";
 
@@ -19,26 +27,76 @@ const API_BASE =
       ? DEFAULT_DEV_BASE
       : DEFAULT_PROD_BASE;
 
-async function authFetch(path: string, options: RequestInit = {}) {
+// Reads fail fast so screens fall back to cached data; writes allow for a
+// Render cold start (~50 s worst case is retried by the outbox anyway).
+const READ_TIMEOUT_MS = 15_000;
+const WRITE_TIMEOUT_MS = 30_000;
+
+type AuthFetchOptions = RequestInit & { timeoutMs?: number };
+
+async function getAccessToken(): Promise<string> {
   const {
     data: { session },
+    error,
   } = await supabase.auth.getSession();
-  if (!session) throw new Error("Not authenticated");
+  // Expired token + no network: refreshing failed for network reasons
+  if (error && isAuthRetryableFetchError(error)) {
+    reportOffline();
+    throw new NetworkError(error.message);
+  }
+  if (!session) throw new AuthMissingError();
+  return session.access_token;
+}
 
-  const headers = new Headers(options.headers);
-  headers.set("Authorization", `Bearer ${session.access_token}`);
-  if (options.body) {
+async function send(path: string, options: AuthFetchOptions, token: string) {
+  const { timeoutMs, ...init } = options;
+  const isWrite = !!init.method && init.method !== "GET";
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(),
+    timeoutMs ?? (isWrite ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS),
+  );
+
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  if (init.body) {
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  try {
+    return await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    // fetch only rejects on network failure or our timeout abort
+    reportOffline();
+    throw new NetworkError(err instanceof Error ? err.message : String(err));
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
+async function authFetch(path: string, options: AuthFetchOptions = {}) {
+  let res = await send(path, options, await getAccessToken());
+
+  // Token expired between getSession and the request: refresh once and retry
+  if (res.status === 401) {
+    const { data, error } = await supabase.auth.refreshSession();
+    if (error && isAuthRetryableFetchError(error)) {
+      reportOffline();
+      throw new NetworkError(error.message);
+    }
+    if (data.session) {
+      res = await send(path, options, data.session.access_token);
+    }
+  }
+
+  reportOnline();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.message || `API error ${res.status}`);
+    throw new HttpError(res.status, body.message || `API error ${res.status}`);
   }
   return res.json();
 }
