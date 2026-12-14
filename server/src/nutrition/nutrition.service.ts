@@ -1,4 +1,9 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
@@ -83,12 +88,12 @@ export class NutritionService {
     return data ?? [];
   }
 
+  /** Idempotent on the client `id` (offline sync may resend a meal). */
   async addMeal(userId: string, dto: CreateMealDto) {
-    const { data, error } = await this.supabase
-      .from('alimentation_meals')
-      .insert({
-        id: genId(),
-        user_id: userId,
+    const { data, error } = await this.supabase.rpc('log_meal', {
+      p_user_id: userId,
+      p_row: {
+        id: dto.id ?? genId(),
         date: dto.date,
         meal_type: dto.meal_type,
         food_id: dto.food_id ?? null,
@@ -99,10 +104,13 @@ export class NutritionService {
         protein: dto.protein,
         carbs: dto.carbs,
         fat: dto.fat,
-      })
-      .select()
-      .single();
+        logged_at: dto.logged_at ?? null,
+      },
+    });
 
+    if (error?.code === '23505') {
+      throw new ConflictException('Meal id already used');
+    }
     if (error) throw error;
     return data;
   }

@@ -5,9 +5,18 @@ import {
   IsIn,
   Min,
   IsArray,
+  IsUUID,
 } from 'class-validator';
 
 export class CreateWorkoutLogDto {
+  /**
+   * Row id generated on the phone (offline mode). Sending the same id again
+   * returns the existing workout instead of creating a duplicate.
+   */
+  @IsUUID('4')
+  @IsOptional()
+  id?: string;
+
   @IsString()
   name: string;
 

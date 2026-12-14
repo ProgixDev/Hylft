@@ -4,9 +4,21 @@ import {
   IsOptional,
   IsIn,
   Min,
+  IsUUID,
+  IsISO8601,
 } from 'class-validator';
 
 export class CreateMealDto {
+  /** Row id generated on the phone (offline mode), makes retries idempotent. */
+  @IsUUID('4')
+  @IsOptional()
+  id?: string;
+
+  /** When the meal was logged on the phone (may be earlier than the sync). */
+  @IsISO8601()
+  @IsOptional()
+  logged_at?: string;
+
   @IsString()
   date: string; // YYYY-MM-DD
 
