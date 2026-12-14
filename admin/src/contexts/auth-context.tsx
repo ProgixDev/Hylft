@@ -1,5 +1,6 @@
 "use client";
 
+import { hasPermission, type Permission } from "@/lib/permissions";
 import { supabase } from "@/lib/supabase";
 import type { User as SupabaseUser } from "@supabase/supabase-js";
 import { useRouter } from "next/navigation";
@@ -17,6 +18,7 @@ export interface AdminUser {
   email: string;
   role: string;
   avatar: string;
+  permissions: string[];
 }
 
 interface AuthResponse {
@@ -28,6 +30,8 @@ interface AuthContextType {
   user: AdminUser | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  can: (permission: Permission) => boolean;
+  refresh: () => Promise<void>;
   login: (email: string, password: string) => Promise<AuthResponse>;
   logout: () => Promise<void>;
 }
@@ -42,9 +46,30 @@ function getInitials(name: string): string {
   return name.slice(0, 2).toUpperCase();
 }
 
+const NO_ACCESS = "Ce compte n'a pas accès au back office.";
+
+// Returns null when the account is not an active back-office member
 async function mapSupabaseUserToAdmin(
   sbUser: SupabaseUser,
-): Promise<AdminUser> {
+): Promise<AdminUser | null> {
+  const { data: membership } = await supabase
+    .from("admins")
+    .select("status, role:admin_roles(name, permissions)")
+    .eq("user_id", sbUser.id)
+    .maybeSingle();
+
+  let status = membership?.status as string | undefined;
+  if (status === "invited") {
+    // First login after accepting an invite
+    await supabase.rpc("accept_admin_invite");
+    status = "active";
+  }
+  if (!membership || status !== "active") return null;
+
+  const role = (Array.isArray(membership.role)
+    ? membership.role[0]
+    : membership.role) as { name: string; permissions: string[] } | null;
+
   const email = sbUser.email ?? "admin@hylift.app";
   let name = email.split("@")[0];
   let avatar = "AD";
@@ -68,14 +93,14 @@ async function mapSupabaseUserToAdmin(
   }
 
   avatar = getInitials(name);
-  const role = (sbUser.user_metadata?.role as string) ?? "Super Admin";
 
   return {
     id: sbUser.id,
     name,
     email,
-    role,
+    role: role?.name ?? "",
     avatar,
+    permissions: role?.permissions ?? [],
   };
 }
 
@@ -91,6 +116,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (session?.user && isMounted) {
         const adminUser = await mapSupabaseUserToAdmin(session.user);
+        if (!adminUser) await supabase.auth.signOut();
         if (isMounted) {
           setUser(adminUser);
         }
@@ -105,10 +131,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (session?.user) {
-        const adminUser = await mapSupabaseUserToAdmin(session.user);
-        if (isMounted) {
-          setUser(adminUser);
-        }
+        // Deferred: calling Supabase inside this callback can deadlock the client
+        setTimeout(async () => {
+          const adminUser = await mapSupabaseUserToAdmin(session.user);
+          if (isMounted) {
+            setUser(adminUser);
+          }
+        }, 0);
       } else if (event === "SIGNED_OUT") {
         if (isMounted) {
           setUser(null);
@@ -145,6 +174,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         const adminUser = await mapSupabaseUserToAdmin(data.user);
+        if (!adminUser) {
+          await supabase.auth.signOut();
+          return { success: false, error: NO_ACCESS };
+        }
         setUser(adminUser);
         router.push("/dashboard");
         return { success: true };
@@ -168,9 +201,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [router]);
 
+  const can = useCallback(
+    (permission: Permission) =>
+      !!user && hasPermission(user.permissions, permission),
+    [user],
+  );
+
+  // Re-read role/permissions, e.g. after editing one's own role
+  const refresh = useCallback(async () => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    setUser(session?.user ? await mapSupabaseUserToAdmin(session.user) : null);
+  }, []);
+
   return (
     <AuthContext.Provider
-      value={{ user, isAuthenticated: !!user, isLoading, login, logout }}
+      value={{
+        user,
+        isAuthenticated: !!user,
+        isLoading,
+        can,
+        refresh,
+        login,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>

@@ -1,6 +1,6 @@
 "use client";
 
-import { AppSidebar } from "@/components/layout/app-sidebar";
+import { AppSidebar, navItems } from "@/components/layout/app-sidebar";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -20,6 +20,8 @@ const pageTitles: Record<string, string> = {
   "/dashboard/routines": "Routines",
   "/dashboard/food-corrections": "Food Moderation",
   "/dashboard/posts": "Posts",
+  "/dashboard/exercises": "Featured Exercises",
+  "/dashboard/settings": "Settings",
 };
 
 export default function DashboardLayout({
@@ -27,7 +29,7 @@ export default function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { user, isAuthenticated, isLoading, logout } = useAuth();
+  const { user, isAuthenticated, isLoading, logout, can } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
 
@@ -42,6 +44,8 @@ export default function DashboardLayout({
   }
 
   const pageTitle = pageTitles[pathname] ?? "Dashboard";
+  const required = navItems.find((item) => item.href === pathname)?.permission;
+  const allowed = !required || can(required);
 
   return (
     <SidebarProvider>
@@ -75,7 +79,15 @@ export default function DashboardLayout({
             </Button>
           </div>
         </header>
-        <main className="flex-1 overflow-auto p-6">{children}</main>
+        <main className="flex-1 overflow-auto p-6">
+          {allowed ? (
+            children
+          ) : (
+            <div className="rounded-2xl border border-danger/30 bg-danger/5 p-5 text-sm text-danger">
+              Accès refusé : votre rôle ne permet pas d&apos;ouvrir cette page.
+            </div>
+          )}
+        </main>
       </SidebarInset>
     </SidebarProvider>
   );

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller';
 import { envValidationSchema } from './config/env.validation';
+import { AdminModule } from './admin/admin.module';
 import { AuthModule } from './auth/auth.module';
 import { ExercisesModule } from './exercises/exercises.module';
 import { HealthModule } from './health/health.module';
@@ -32,6 +33,7 @@ import { BodyMeasurementsModule } from './body-measurements/body-measurements.mo
     NotificationsModule,
     ExercisesModule,
     WallpapersModule,
+    AdminModule,
   ],
   controllers: [AppController],
 })

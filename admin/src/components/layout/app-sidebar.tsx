@@ -17,23 +17,39 @@ import {
   MessageSquare,
   Dumbbell,
   Users,
+  Settings,
+  Star,
   UtensilsCrossed,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { useAuth } from "@/contexts/auth-context";
+import type { Permission } from "@/lib/permissions";
 import { usePathname } from "next/navigation";
 
-const navItems = [
-  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Users", href: "/dashboard/users", icon: Users },
-  { label: "Workouts", href: "/dashboard/workouts", icon: Dumbbell },
-  { label: "Routines", href: "/dashboard/routines", icon: ListChecks },
-  { label: "Food Moderation", href: "/dashboard/food-corrections", icon: UtensilsCrossed },
-  { label: "Posts", href: "/dashboard/posts", icon: MessageSquare },
+// permission: null = every back-office member (e.g. their own settings)
+export const navItems: {
+  label: string;
+  href: string;
+  icon: typeof Users;
+  permission: Permission | null;
+}[] = [
+  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard, permission: "dashboard.view" },
+  { label: "Users", href: "/dashboard/users", icon: Users, permission: "users.view" },
+  { label: "Workouts", href: "/dashboard/workouts", icon: Dumbbell, permission: "workouts.view" },
+  { label: "Routines", href: "/dashboard/routines", icon: ListChecks, permission: "routines.view" },
+  { label: "Featured Exercises", href: "/dashboard/exercises", icon: Star, permission: "exercises.view" },
+  { label: "Food Moderation", href: "/dashboard/food-corrections", icon: UtensilsCrossed, permission: "food.view" },
+  { label: "Posts", href: "/dashboard/posts", icon: MessageSquare, permission: "posts.view" },
+  { label: "Settings", href: "/dashboard/settings", icon: Settings, permission: null },
 ];
 
 export function AppSidebar() {
   const pathname = usePathname();
+  const { can } = useAuth();
+  const visibleItems = navItems.filter(
+    (item) => item.permission === null || can(item.permission),
+  );
 
   return (
     <Sidebar collapsible="icon">
@@ -61,7 +77,7 @@ export function AppSidebar() {
           <SidebarGroupLabel>Navigation</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {navItems.map((item) => (
+              {visibleItems.map((item) => (
                 <SidebarMenuItem key={item.href}>
                   <SidebarMenuButton
                     asChild

@@ -12,4 +12,7 @@ export const envValidationSchema = Joi.object({
 
   // Comma-separated list of CORS origins. Empty = reflect origin (dev convenience).
   CORS_ORIGINS: Joi.string().allow('').default(''),
+
+  // Back-office base URL, used for admin invite redirects. Optional.
+  ADMIN_APP_URL: Joi.string().uri().allow('').optional(),
 });
