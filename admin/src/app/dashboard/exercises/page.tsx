@@ -7,6 +7,7 @@ import { supabase } from "@/lib/supabase";
 import {
   ArrowDown,
   ArrowUp,
+  ImageOff,
   Plus,
   RefreshCw,
   Save,
@@ -40,17 +41,31 @@ const fetchFeatured = (): PromiseLike<FeaturedResult> =>
     .not("featured_rank", "is", null)
     .order("featured_rank", { ascending: true });
 
+// Route GIFs through the admin's own /api/exercise-gif proxy (see route.ts)
+const proxied = (url: string) => {
+  const match = url.match(/^https:\/\/static\.exercisedb\.dev\/media\/([^/?#]+)$/);
+  return match ? `/api/exercise-gif/${match[1]}` : url;
+};
+
 function Thumb({ src }: { src: string | null }) {
-  return src ? (
-    // Remote GIFs from several hosts: plain <img> avoids next/image domain config
+  const [failed, setFailed] = useState(false);
+  return src && !failed ? (
+    // Plain <img>: next/image would re-encode the animated GIF
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={src}
+      src={proxied(src)}
       alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
       className="h-12 w-12 shrink-0 rounded-lg bg-white object-cover"
     />
   ) : (
-    <div className="h-12 w-12 shrink-0 rounded-lg bg-muted-foreground/15" />
+    <div
+      title={src ? "Image indisponible" : "Pas d'image"}
+      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-muted-foreground/15"
+    >
+      <ImageOff className="h-4 w-4 text-muted-foreground" />
+    </div>
   );
 }
 
