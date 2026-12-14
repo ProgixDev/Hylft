@@ -13,6 +13,7 @@ import React, {
   useState,
 } from "react";
 import { api } from "../services/api";
+import { toLocalDateKey } from "../utils/dateFormatter";
 import {
   DailyCaloriesBurned,
   DailySteps,
@@ -131,7 +132,7 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
           const parsed = JSON.parse(todayCache);
           // Only use cache if it's from today
           const cachedDate = parsed.date;
-          const todayStr = new Date().toISOString().split("T")[0];
+          const todayStr = toLocalDateKey();
           if (cachedDate === todayStr) {
             setTodaySteps(parsed.steps ?? 0);
             setTodayCaloriesBurned(parsed.caloriesBurned ?? 0);
@@ -195,7 +196,7 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
 
   // ── Fetch today's server data (workouts + snapshot) ───────────────────
   const refreshServerToday = useCallback(async () => {
-    const todayStr = new Date().toISOString().split("T")[0];
+    const todayStr = toLocalDateKey();
     try {
       const [workoutsRes, snapshotRes] = await Promise.allSettled([
         api.getWorkouts(todayStr),
@@ -246,7 +247,7 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
       setTodayWorkouts(workouts);
 
       // Persist to server snapshot so /health/snapshots stays current.
-      const todayStr = new Date().toISOString().split("T")[0];
+      const todayStr = toLocalDateKey();
       try {
         await api.upsertHealthSnapshot({
           date: todayStr,

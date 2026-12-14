@@ -38,6 +38,7 @@ import {
   type MealType,
   type UserFoodRow,
 } from "../services/nutritionApi";
+import { toLocalDateKey } from "../utils/dateFormatter";
 
 const VALID_MEAL_TYPES: MealType[] = ["breakfast", "lunch", "dinner", "snack"];
 const PAGE_SIZE = 20;
@@ -175,7 +176,7 @@ export default function FoodSearchScreen() {
     const raw = Array.isArray(params.date) ? params.date[0] : params.date;
     return raw && /^\d{4}-\d{2}-\d{2}$/.test(raw)
       ? raw
-      : new Date().toISOString().split("T")[0];
+      : toLocalDateKey();
   })();
 
   const [query, setQuery] = useState("");

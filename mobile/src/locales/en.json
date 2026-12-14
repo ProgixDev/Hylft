@@ -529,7 +529,13 @@
     "exercisesDone": "Exercises",
     "shareWorkout": "Post to Feed",
     "close": "Close",
-    "postCaption": "🏋️ Just finished {{name}}! 💪 Lifted {{volume}} kg in {{duration}} min · {{exercises}} exercises · {{sets}} sets"
+    "postCaption": "🏋️ Just finished {{name}}! 💪 Lifted {{volume}} kg in {{duration}} min · {{exercises}} exercises · {{sets}} sets",
+    "saveFailedTitle": "Workout not saved",
+    "saveFailedMessage": "Your phone could not store this workout (storage full?). It stays open: free some space and try again.",
+    "resumeTitle": "Workout in progress",
+    "resumeMessage": "A workout started more than 12 hours ago was never finished. Do you want to resume it?",
+    "resumeContinue": "Resume",
+    "resumeDiscard": "Discard"
   },
   "shareWorkout": {
     "title": "New Post",
@@ -777,7 +783,9 @@
       "deleteSession": "Delete session",
       "deleteSessionTitle": "Delete this session?",
       "deleteSessionMessage": "This action cannot be undone.",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "syncPending": "Waiting to sync",
+      "syncFailed": "Sync failed"
     }
   },
   "schedule": {

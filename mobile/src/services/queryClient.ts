@@ -20,10 +20,23 @@ declare module "@tanstack/react-query" {
   }
 }
 
+// AsyncStorage has no entries(); without it the persister cannot find and
+// delete expired queries, and they would stay on the phone forever.
+const storage = {
+  getItem: (key: string) => AsyncStorage.getItem(key),
+  setItem: (key: string, value: string) => AsyncStorage.setItem(key, value),
+  removeItem: (key: string) => AsyncStorage.removeItem(key),
+  entries: async (): Promise<[string, string][]> => {
+    const keys = (await AsyncStorage.getAllKeys()).filter((k) => k.startsWith(PERSIST_PREFIX));
+    const pairs = await AsyncStorage.multiGet(keys);
+    return pairs.filter((pair): pair is [string, string] => pair[1] !== null);
+  },
+};
+
 // One AsyncStorage key per query (prefix-queryHash), never one big blob:
 // Android fails to read rows above ~2 MB.
 const persister = experimental_createQueryPersister({
-  storage: AsyncStorage,
+  storage,
   prefix: PERSIST_PREFIX,
   maxAge: 7 * DAY_MS,
   // A new app version may change response shapes: start from a clean cache

@@ -124,10 +124,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Offline with an expired access token, getSession() cannot refresh and
-  // returns no session. The stored session (and its refresh token) is still
-  // valid, so keep the user signed in from it; autoRefreshToken renews it once
-  // the network is back.
+  // The session as last saved on the phone, read without any network call.
+  // Its access token may be expired; the refresh token is what keeps the user
+  // signed in, and autoRefreshToken renews the session once online.
   const readStoredSession = async (): Promise<Session | null> => {
     try {
       const [key] = (await getSupabaseAuthKeys()).filter(
@@ -143,7 +142,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    // Same user and token: keep the current object so effects don't re-run
+    const applySession = (next: Session | null) =>
+      setSession((prev) =>
+        prev?.access_token === next?.access_token && prev?.user?.id === next?.user?.id
+          ? prev
+          : next,
+      );
+
     const bootstrapSession = async () => {
+      // Open the app at once from the stored session. getSession() below can
+      // take up to 30 s when the token is expired and there is no network
+      // (it retries the refresh), which is the normal case in a gym.
+      const stored = await readStoredSession();
+      if (stored) {
+        setSession(stored);
+        setIsLoading(false);
+      }
+
       try {
         const {
           data: { session: s },
@@ -161,14 +177,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             await supabase.auth.signOut({ scope: "local" });
             setSession(null);
           } else if (isAuthRetryableFetchError(error)) {
-            // Network problem, not an auth problem: never sign out offline
+            // Network problem, not an auth problem: never sign out offline.
+            // The stored session set above stays in place.
             console.warn("[Auth] Offline at startup, using stored session");
-            setSession(await readStoredSession());
           } else {
             throw error;
           }
         } else {
-          setSession(s);
+          applySession(s);
         }
       } catch (err) {
         console.error("[Auth] Failed to restore session", err);

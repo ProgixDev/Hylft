@@ -84,3 +84,15 @@ export function formatTime(
   };
   return dateObj.toLocaleTimeString(getLocale(), options || defaultOptions);
 }
+
+/**
+ * Calendar day of a moment in the phone's time zone, as YYYY-MM-DD.
+ * Use this, not toISOString(), for "which day did this happen": the ISO
+ * string is UTC, so an evening workout could land on the next day.
+ */
+export function toLocalDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}

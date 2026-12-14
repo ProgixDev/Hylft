@@ -529,7 +529,13 @@
     "exercisesDone": "Exercices",
     "shareWorkout": "Publier sur le fil",
     "close": "Fermer",
-    "postCaption": "🏋️ Je viens de terminer {{name}} ! 💪 Soulevé {{volume}} kg en {{duration}} min · {{exercises}} exercices · {{sets}} séries"
+    "postCaption": "🏋️ Je viens de terminer {{name}} ! 💪 Soulevé {{volume}} kg en {{duration}} min · {{exercises}} exercices · {{sets}} séries",
+    "saveFailedTitle": "Séance non enregistrée",
+    "saveFailedMessage": "Le téléphone n'a pas pu enregistrer la séance (stockage plein ?). Elle reste ouverte : libérez de l'espace puis réessayez.",
+    "resumeTitle": "Séance en cours",
+    "resumeMessage": "Une séance commencée il y a plus de 12 heures n'a pas été terminée. Voulez-vous la reprendre ?",
+    "resumeContinue": "Reprendre",
+    "resumeDiscard": "Abandonner"
   },
   "shareWorkout": {
     "title": "Nouveau post",
@@ -777,7 +783,9 @@
       "deleteSession": "Supprimer la séance",
       "deleteSessionTitle": "Supprimer cette séance ?",
       "deleteSessionMessage": "Cette action est irréversible.",
-      "cancel": "Annuler"
+      "cancel": "Annuler",
+      "syncPending": "En attente de synchro",
+      "syncFailed": "Échec de la synchro"
     }
   },
   "schedule": {

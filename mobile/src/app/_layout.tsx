@@ -39,8 +39,10 @@ import {
 } from "../constants/tutorial";
 import { hasProEntitlement, initRevenueCat } from "../services/revenueCatBilling";
 import { clearPreloadCache, preloadAppData } from "../services/preloadCache";
+import { pingServer } from "../services/api";
 import { startNetworkMonitoring } from "../services/network";
 import { queryClient, startQuerySync } from "../services/queryClient";
+import { startSync } from "../services/syncEngine";
 import { setupWorkoutNotificationChannel } from "../services/workoutNotification";
 
 SplashScreen.preventAutoHideAsync().catch(() => {
@@ -70,7 +72,7 @@ function AppContent() {
 
   useEffect(() => {
     setupWorkoutNotificationChannel().catch(() => {});
-    startNetworkMonitoring();
+    startNetworkMonitoring(pingServer);
     return startQuerySync();
   }, []);
 
@@ -80,6 +82,12 @@ function AppContent() {
     } else {
       clearPreloadCache();
     }
+  }, [user?.id]);
+
+  // Send workouts / meals saved offline (outbox) for the signed-in user
+  useEffect(() => {
+    if (!user?.id) return;
+    return startSync(user.id);
   }, [user?.id]);
 
   useEffect(() => {

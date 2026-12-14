@@ -192,10 +192,18 @@ export default function WorkoutPlayerScreen() {
   }, [pauseWorkout]);
 
   const handleCompletionFinish = useCallback(async () => {
+    try {
+      // Stored on the phone first, sent to the server when online
+      await endGuidedRoutine(true);
+    } catch (err) {
+      // Could not even store it locally: keep the session, nothing is lost
+      console.warn("[WorkoutPlayer] Save failed:", err);
+      Alert.alert(t("workout.saveFailedTitle"), t("workout.saveFailedMessage"));
+      return;
+    }
     setCompletionVisible(false);
-    await endGuidedRoutine(true);
     router.replace("/(tabs)/workout" as any);
-  }, [endGuidedRoutine, router]);
+  }, [endGuidedRoutine, router, t]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {

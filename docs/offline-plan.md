@@ -303,7 +303,15 @@ The app no longer calls `api.incrementRoutineCompleted` (see 4.6).
 6. **History ordering:** `order by coalesce(start_time, created_at) desc` + index
    `(user_id, coalesce(start_time, created_at) desc)` in the same migration; the
    `before` cursor switches to that value.
-7. Migration applied to production **only with explicit approval**, server deployed
+7. **Old app versions** send `routine_id` *and* still call
+   `POST /routines/:id/completed`. `log_workout` therefore only counts the
+   routine when `p_count_routine` is true, which the server sets only when the
+   app sent its own `id` (new versions). Otherwise every routine would be
+   counted twice for users who have not updated.
+8. Session-level idempotency: the app fixes the workout's UUID when the session
+   starts, so saving the same session twice (e.g. app killed on the summary
+   screen and restored) can never create two workouts.
+9. Migration applied to production **only with explicit approval**, server deployed
    **before** the app build.
 
 ### 4.7 Meals from recent foods (F7) — `NutritionContext.tsx`
@@ -393,14 +401,39 @@ Each phase is shippable on its own and leaves the app better than before.
 
 ### Phase 1 — No more lost workouts (≈ 2–2.5 days) · F1, F2 · **highest priority**
 
-- [ ] Migration: `log_workout`, `log_meal`, atomic routine increment, history index
-- [ ] Server: optional `id`, RPC calls, `409`, ordering + cursor; tests
+- [x] Migration: `log_workout`, `log_meal`, atomic routine increment, history index (`sort_at`) — tested locally (`supabase/tests/run-offline-tests.sh`, 13 tests) and **applied to production on 14/12** (checked: 32 workouts and 43 meals unchanged, functions callable by the server only, test call rolled back)
+- [x] Server: optional `id`, RPC calls, `409`, ordering + cursor (DB behaviour covered by the SQL tests; the server has no test suite)
 - [ ] Deploy server (backward compatible) **before** the app build
-- [ ] Outbox + SyncEngine + unit tests
-- [ ] Finish workout (free + guided) through the outbox; stop calling `incrementRoutineCompleted`
-- [ ] Active workout persisted + wall-clock timer + restore + notification re-show
-- [ ] Local date for `date`; `refreshHealthToday` offline-safe
-- [ ] Pending workouts in history with badge
+- [x] Outbox + SyncEngine + unit tests
+- [x] Finish workout (free + guided) through the outbox; stop calling `incrementRoutineCompleted` (the free-workout sheet had its own fire-and-forget save: now uses the context)
+- [x] Active workout persisted + wall-clock timer + restore + notification re-show (stale > 12 h: "Reprendre / Abandonner")
+- [x] Local date for `date` (also Health / Nutrition "today"); `refreshHealthToday` was already failure-tolerant, now also re-run after each sync
+- [x] Pending workouts in history with badge
+
+#### Review of phases 0 and 1 (14/12) — fixed
+
+| Found | Fix |
+|---|---|
+| App start took up to **30 s** offline with an expired token (supabase retries the refresh inside `getSession()`); token is always expired after 1 h, so this is the normal gym case | Session read from the phone first, app opens at once; `getSession()` continues in the background |
+| Every API call waited the same way | `getSession()` bounded to 8 s (2 s when already offline); instant failure when the OS reports no network |
+| Offline banner could stay forever (status only went back online after a successful request) | OS "network back" event sets online; `/healthz` probe every 20 s while offline |
+| After reconnecting, a pending workout could wait up to 5 min (backoff) | Reconnect and app foreground send at once |
+| One item failing with a server error blocked every later item | Only "no answer" stops the run; a server error backs off that item alone |
+| Unexpected error marked an item "failed" although nothing was refused | Only an explicit 4xx is final; everything else is retried |
+| `exercises: null` was stored as JSON `null` instead of SQL `NULL` | `nullif(...)` in `log_workout` + test |
+| Rest timer that ended while the app was closed rang on restore | Dropped on restore |
+| Session resumed after > 12 h counted all those hours | Clock frozen at the last save, restored paused |
+| Expired cached queries were never deleted (AsyncStorage has no `entries()`) | Storage adapter with `entries()` |
+| Nutrition screens mixed local and UTC "today" | All nutrition day keys use the local date |
+| Signed-out users flashed the home tab before the redirect | `index.tsx` routes them directly |
+
+**Known gaps, by design until later phases**
+
+- No screen yet to retry or delete a "failed" item (Phase 3); it stays on the phone with its badge.
+- Sign-out with pending items is not blocked yet (Phase 3); the queue stays on the phone for that user.
+- Weight, body-measurement and profile screens still compute "today" in UTC (not part of offline scope).
+- The sign-in / sign-up flow was never reached while auto-login existed: **test it on a device**.
+- **Nothing here has run on a device yet.**
 
 ### Phase 2 — Routines, exercises, images (≈ 2–2.5 days) · F3, F4, F5
 
@@ -497,3 +530,4 @@ sign-out risks on their own and can be released first.
 2. Cached data kept 7 days — enough?
 3. Featured GIFs downloaded on Wi-Fi only, or on mobile data too? (Proposed: Wi-Fi only.)
 4. Sentry plan: the free tier (5k errors/month) is enough to start — OK to create the account?
+5. A workout left running keeps counting (phone locked or app closed), as in Hevy / Strong. Should it auto-pause after some hours without activity, or should the user be able to edit the duration when finishing?

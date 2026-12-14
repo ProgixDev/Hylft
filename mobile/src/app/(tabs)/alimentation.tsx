@@ -32,6 +32,7 @@ import {
   ageFromDateOfBirth,
   computeWaterGoalMl,
 } from "../../utils/nutritionGoals";
+import { toLocalDateKey } from "../../utils/dateFormatter";
 
 if (
   Platform.OS === "android" &&
@@ -79,7 +80,7 @@ const MONTHS = [
 ];
 
 function toISODate(d: Date): string {
-  return d.toISOString().split("T")[0];
+  return toLocalDateKey(d);
 }
 
 function fromISODate(s: string): Date {

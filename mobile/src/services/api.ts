@@ -2,7 +2,9 @@ import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { Platform } from "react-native";
 import {
   AuthMissingError,
+  getNetworkStatus,
   HttpError,
+  isDeviceDisconnected,
   NetworkError,
   reportOffline,
   reportOnline,
@@ -32,13 +34,52 @@ const API_BASE =
 const READ_TIMEOUT_MS = 15_000;
 const WRITE_TIMEOUT_MS = 30_000;
 
+// With an expired token and no network, supabase retries the refresh for up
+// to 30 s inside getSession(). Don't make every request wait for that.
+const SESSION_TIMEOUT_MS = 8_000;
+const SESSION_TIMEOUT_OFFLINE_MS = 2_000;
+const PROBE_TIMEOUT_MS = 5_000;
+
 type AuthFetchOptions = RequestInit & { timeoutMs?: number };
 
+/** Cheap unauthenticated check that the API answers (used while offline). */
+export async function pingServer(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE}/healthz`, { signal: controller.signal });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function getAccessToken(): Promise<string> {
+  // Airplane mode / no network at all: fail at once instead of waiting
+  if (isDeviceDisconnected()) throw new NetworkError("No connection");
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const result = await Promise.race([
+    supabase.auth.getSession(),
+    new Promise<null>((resolve) => {
+      timer = setTimeout(
+        () => resolve(null),
+        getNetworkStatus() === "offline" ? SESSION_TIMEOUT_OFFLINE_MS : SESSION_TIMEOUT_MS,
+      );
+    }),
+  ]);
+  clearTimeout(timer);
+  if (!result) {
+    reportOffline();
+    throw new NetworkError("Session refresh timed out");
+  }
+
   const {
     data: { session },
     error,
-  } = await supabase.auth.getSession();
+  } = result;
   // Expired token + no network: refreshing failed for network reasons
   if (error && isAuthRetryableFetchError(error)) {
     reportOffline();

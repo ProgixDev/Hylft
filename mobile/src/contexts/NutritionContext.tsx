@@ -13,6 +13,7 @@ import React, {
 } from "react";
 import { api } from "../services/api";
 import type { MealEntry, MealType } from "../services/nutritionApi";
+import { toLocalDateKey } from "../utils/dateFormatter";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 export interface NutritionGoals {
@@ -75,8 +76,9 @@ const NutritionContext = createContext<NutritionContextType | undefined>(
   undefined,
 );
 
+// Local calendar day: meals logged at 00:30 belong to today, not yesterday (UTC)
 function getToday(): string {
-  return new Date().toISOString().split("T")[0];
+  return toLocalDateKey();
 }
 
 function parseNotes(raw: unknown): string[] {
