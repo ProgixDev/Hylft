@@ -25,6 +25,7 @@ export class ExercisesService {
     if (q.body_part) query = query.eq('body_part', q.body_part);
     if (q.equipment) query = query.eq('equipment', q.equipment);
     if (q.difficulty) query = query.eq('difficulty', q.difficulty);
+    if (q.exclude_featured) query = query.is('featured_rank', null);
     if (q.search) {
       // Keep user input from changing PostgREST's `.or()` filter syntax.
       const searchTerm = q.search
@@ -54,6 +55,17 @@ export class ExercisesService {
       items: rows,
       next_cursor: rows.length === limit ? rows[rows.length - 1].name : null,
     };
+  }
+
+  // Hand-picked exercises everyone uses, shown first in the picker
+  async featured() {
+    const { data, error } = await this.supabase
+      .from('exercises')
+      .select('*')
+      .not('featured_rank', 'is', null)
+      .order('featured_rank', { ascending: true });
+    if (error) throw error;
+    return { items: data ?? [] };
   }
 
   async byId(id: string) {

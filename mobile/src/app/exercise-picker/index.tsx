@@ -21,6 +21,7 @@ import { useTheme } from "../../contexts/ThemeContext";
 import {
   ExerciseDbExercise,
   fetchExercisesExerciseDb,
+  fetchFeaturedExercises,
   getAvailableBodyPartsExerciseDb,
   getAvailableEquipmentsExerciseDb,
   searchExercisesExerciseDb,
@@ -98,14 +99,22 @@ export default function ExercisePicker() {
         setLoadingMore(true);
       }
       try {
-        const result = await fetchExercisesExerciseDb({
-          cursor: reset ? null : cursor,
-          limit: 20,
-          translate: shouldTranslate,
-          bodyParts: selectedBodyPart,
-          equipments: selectedEquipment,
-        });
-        const filtered = result.exercises.filter((e) => !!e.gifUrl);
+        // Unfiltered list: hand-picked exercises first, then the rest A–Z
+        const showFeatured = !selectedBodyPart && !selectedEquipment;
+        const [result, featured] = await Promise.all([
+          fetchExercisesExerciseDb({
+            cursor: reset ? null : cursor,
+            limit: 20,
+            translate: shouldTranslate,
+            bodyParts: selectedBodyPart,
+            equipments: selectedEquipment,
+            excludeFeatured: showFeatured,
+          }),
+          reset && showFeatured ? fetchFeaturedExercises() : Promise.resolve([]),
+        ]);
+        const filtered = [...featured, ...result.exercises].filter(
+          (e) => !!e.gifUrl,
+        );
         setExercises((prev) => (reset ? filtered : [...prev, ...filtered]));
         setHasMore(result.hasMore);
         setCursor(result.nextCursor);

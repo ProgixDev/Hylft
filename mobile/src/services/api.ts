@@ -402,6 +402,7 @@ export const api = {
     unread?: boolean;
     limit?: number;
     cursor?: string;
+    exclude_featured?: boolean;
   } = {}) => {
     const qs = new URLSearchParams();
     if (params.unread) qs.set("unread", "true");
@@ -427,6 +428,7 @@ export const api = {
     search?: string;
     limit?: number;
     cursor?: string;
+    exclude_featured?: boolean;
   } = {}) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
@@ -435,6 +437,7 @@ export const api = {
     const s = qs.toString();
     return authFetch(`/exercises${s ? `?${s}` : ""}`);
   },
+  listFeaturedExercises: () => authFetch("/exercises/featured"),
   getExerciseBodyParts: () => authFetch("/exercises/body-parts"),
   getExerciseEquipments: () => authFetch("/exercises/equipments"),
   getExerciseById: (id: string) => authFetch(`/exercises/${id}`),

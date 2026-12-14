@@ -139,12 +139,14 @@ export async function fetchExercisesExerciseDb(options?: {
   translate?: boolean;
   bodyParts?: string | null;
   equipments?: string | null;
+  excludeFeatured?: boolean;
 }): Promise<ExerciseDbResponse> {
   const {
     cursor = null,
     limit = 20,
     bodyParts = null,
     equipments = null,
+    excludeFeatured = false,
   } = options ?? {};
   const safeLimit = Math.min(Math.max(limit, 1), 100);
 
@@ -164,7 +166,7 @@ export async function fetchExercisesExerciseDb(options?: {
         ? [bodyParts]
         : null;
 
-  const key = `list_${cursor ?? "start"}_${safeLimit}_${(bodyPartList ?? []).join(",")}_${(equipmentList ?? []).join(",")}`;
+  const key = `list_${cursor ?? "start"}_${safeLimit}_${(bodyPartList ?? []).join(",")}_${(equipmentList ?? []).join(",")}_${excludeFeatured ? "nofeat" : ""}`;
   const cached = getCached<ExerciseDbResponse>(key);
   if (cached) return cached;
 
@@ -202,6 +204,7 @@ export async function fetchExercisesExerciseDb(options?: {
           cursor: cursor ?? undefined,
           body_part: queries[0].body_part,
           equipment: queries[0].equipment,
+          exclude_featured: excludeFeatured || undefined,
         });
       allItems = res.items ?? [];
       lastCursor = res.next_cursor;
@@ -218,6 +221,18 @@ export async function fetchExercisesExerciseDb(options?: {
   } catch (err) {
     console.error("listExercises failed:", err);
     return { exercises: [], totalExercises: 0, hasMore: false, nextCursor: null };
+  }
+}
+
+export async function fetchFeaturedExercises(): Promise<ExerciseDbExercise[]> {
+  const cached = getCached<ExerciseDbExercise[]>("featured");
+  if (cached) return cached;
+  try {
+    const res: { items: BackendExercise[] } = await api.listFeaturedExercises();
+    return setCached("featured", (res.items ?? []).map(mapExercise));
+  } catch (err) {
+    console.error("listFeaturedExercises failed:", err);
+    return [];
   }
 }
 

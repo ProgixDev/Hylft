@@ -20,6 +20,11 @@ export class ExercisesController {
     return this.exercises.list(q);
   }
 
+  @Get('featured')
+  featured() {
+    return this.exercises.featured();
+  }
+
   @Get('body-parts')
   bodyParts() {
     return this.exercises.bodyParts();

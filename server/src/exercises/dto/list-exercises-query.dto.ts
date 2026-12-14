@@ -1,5 +1,13 @@
-import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
-import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
+import { Transform, Type } from 'class-transformer';
 
 export class ListExercisesQueryDto {
   @IsOptional()
@@ -28,4 +36,11 @@ export class ListExercisesQueryDto {
   @IsOptional()
   @IsString()
   cursor?: string; // last seen exercises.name for stable pagination
+
+  // Skip exercises returned by /exercises/featured so the app can show them
+  // first without duplicates. Opt-in to keep older app builds unchanged.
+  @IsOptional()
+  @IsBoolean()
+  @Transform(({ value }) => value === true || value === 'true')
+  exclude_featured?: boolean;
 }
