@@ -23,6 +23,8 @@ function TabsLayoutContent() {
   return (
     <View style={{ flex: 1 }}>
       <Tabs
+        // Native RNSScreen containers swallow touches on iOS 27 (RN 0.85 / screens 4.26)
+        detachInactiveScreens={false}
         tabBar={(props) => (
           <View>
             {activeWorkout && !isExpanded && !guidedPlayer && (
