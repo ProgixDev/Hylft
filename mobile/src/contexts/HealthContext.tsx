@@ -13,7 +13,9 @@ import React, {
   useState,
 } from "react";
 import { api } from "../services/api";
+import { useOutboxItems } from "../services/outbox";
 import { toLocalDateKey } from "../utils/dateFormatter";
+import { useAuth } from "./AuthContext";
 import {
   DailyCaloriesBurned,
   DailySteps,
@@ -109,7 +111,21 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
   const [todaySteps, setTodaySteps] = useState(0);
   const [todayCaloriesBurned, setTodayCaloriesBurned] = useState(0);
   const [todayWorkouts, setTodayWorkouts] = useState<WorkoutSession[]>([]);
-  const [todayServerWorkouts, setTodayServerWorkouts] = useState<ServerWorkout[]>([]);
+  const { user } = useAuth();
+  const userId = user?.id;
+  // Today's workouts the server knows…
+  const [serverWorkouts, setTodayServerWorkouts] = useState<ServerWorkout[]>([]);
+  // …plus the ones finished on this phone and not sent yet, so today's
+  // calories and active minutes are right before the sync (and offline).
+  const pendingWorkouts = useOutboxItems(userId, "workout.create");
+  const todayServerWorkouts = useMemo<ServerWorkout[]>(() => {
+    const today = toLocalDateKey();
+    const known = new Set(serverWorkouts.map((w) => w.id));
+    const waiting = pendingWorkouts
+      .filter((item) => item.payload.date === today && !known.has(item.id))
+      .map((item) => item.payload as unknown as ServerWorkout);
+    return waiting.length > 0 ? [...serverWorkouts, ...waiting] : serverWorkouts;
+  }, [serverWorkouts, pendingWorkouts]);
   const [todayServerSnapshot, setTodayServerSnapshot] =
     useState<DailyHealthSnapshot | null>(null);
 
@@ -324,10 +340,11 @@ export function HealthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isAvailable, isPermissionGranted, refreshData]);
 
-  // ── Fetch server-side today data on mount (works without HC/HK) ───────
+  // ── Fetch server-side today data for the signed-in user (works without HC/HK)
   useEffect(() => {
+    if (!userId) return;
     void refreshServerToday();
-  }, [refreshServerToday]);
+  }, [userId, refreshServerToday]);
 
   // ── Derived: manual workout calories + active minutes today ───────────
   const todayManualCalories = useMemo(() => {

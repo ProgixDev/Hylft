@@ -345,12 +345,13 @@ above **~2 MB fail to read** (CursorWindow limit). The design stays well under b
 
 | Key | Expected size | Hard cap |
 |---|---|---|
-| React Query persisted cache (allow-list, 4.4) | 300–800 KB | **1.5 MB** — above it, drop history pages first |
+| Offline copies of read requests (history, profile, nutrition…) | 200–600 KB | **1.5 MB**, oldest dropped first; 200 KB per answer |
+| React Query persisted cache (routines, records) | 50–150 KB | 7 days |
 | Exercise catalog (all 1,500, no instructions) | ~420 KB in 4 keys | — |
 | Outbox | ~5 KB per workout | warn in UI above 200 items |
 | Active workout | < 50 KB | — |
 | Existing keys (settings, food history, onboarding…) | < 200 KB | — |
-| **Total** | **≈ 1.2–1.7 MB** | **< 3 MB** |
+| **Total** | **≈ 1–1.6 MB** | **< 3 MB** |
 
 - Persister serialises to **one key per query** (custom persister on
   `createAsyncStoragePersister` with per-query keys), not one giant blob, so no
@@ -464,10 +465,34 @@ the server search does not.
 
 ### Phase 3 — History, profile, meals (≈ 1.5–2 days) · F6, F7
 
-- [ ] History, range, detail, profile, stats, daily nutrition via React Query; "last updated"
-- [ ] Meals: client id, outbox `meal.create`, optimistic totals, pending delete
-- [ ] "Problème de synchronisation" sheet; sign-out guard
-- [ ] Storage budget check screen; Android DB size plugin
+- [x] History, ranges, detail, profile, stats, today's health and daily nutrition readable offline, with a "last updated" line on history, nutrition and profile
+- [x] Meals: id fixed on the phone, outbox `meal.create`, totals right immediately, a pending meal can be cancelled
+- [x] Pending workouts counted in today's totals, the home week strip and the profile period stats
+- [x] "Problème de synchronisation" list (retry / delete) behind a red pill; offline pill shows how many items wait
+- [x] Sign-out: warning with the number of unsent items (they stay on the phone for that account)
+- [x] Developer storage screen (`/dev/storage`); Android storage cap raised to 20 MB (`plugins/withAsyncStorageSize.js`, checked with `expo prebuild`)
+
+**Design change vs revision 2 — fallback at the request layer.** Instead of
+converting each screen to React Query, 19 read requests in `services/api.ts`
+go through `cachedGet`: the server answers when it can, the last answer saved
+on the phone (`services/offlineCopy.ts`) is used when it cannot. Screens are
+unchanged, so they behave exactly as before online. Copies are per user, expire
+after 7 days, are capped at 200 KB each and 1.5 MB in total (oldest dropped
+first) and are wiped on sign-out. React Query stays for routines and records.
+
+After an item syncs, `syncRefresh.ts` re-reads the lists it belongs to, so the
+copies on the phone include it the next time the app opens offline.
+
+**Known gaps**
+
+- Water, body weight and notes on the nutrition tab are still sent directly:
+  changed offline, they show on screen but are **not saved**. Not in the agreed
+  scope; they should either be queued like meals or disabled offline.
+- A pending meal has no "waiting to sync" badge on the nutrition tab (pending
+  workouts have one in the history).
+- Deleting a workout or meal that is already on the server needs a connection
+  (the app now says so instead of failing silently).
+- Old history pages ("load more") are online only.
 
 ### Phase 4 — Hardening and release (≈ 1 day)
 

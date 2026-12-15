@@ -52,6 +52,7 @@ import { useGenderedImages } from "../../hooks/useGenderedImages";
 import { api } from "../../services/api";
 import { hasProEntitlement } from "../../services/revenueCatBilling";
 import { useAdminRoutines, useMyRoutines } from "../../hooks/queries/routines";
+import { usePendingWorkouts } from "../../hooks/usePendingWorkouts";
 import { useRefetchOnFocus } from "../../hooks/useRefetchOnFocus";
 import { ApiRoutine, mapRoutine } from "../../utils/routineMapper";
 
@@ -311,9 +312,17 @@ export default function Home() {
     },
   });
   const [isRoutinePickerVisible, setIsRoutinePickerVisible] = useState(false);
-  const [trainedDayKeys, setTrainedDayKeys] = useState<Set<string>>(
+  const [serverTrainedDayKeys, setTrainedDayKeys] = useState<Set<string>>(
     () => new Set(),
   );
+  // A workout finished offline counts as a trained day before it is synced
+  const pendingWorkouts = usePendingWorkouts();
+  const trainedDayKeys = useMemo(() => {
+    if (pendingWorkouts.length === 0) return serverTrainedDayKeys;
+    const keys = new Set(serverTrainedDayKeys);
+    pendingWorkouts.forEach((w) => keys.add(w.date.slice(0, 10)));
+    return keys;
+  }, [serverTrainedDayKeys, pendingWorkouts]);
   const [displayName, setDisplayName] = useState("");
   const [isProModalVisible, setIsProModalVisible] = useState(false);
   const adminRoutines = useMemo(

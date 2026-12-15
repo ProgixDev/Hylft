@@ -101,9 +101,9 @@ async function drain(forUser: string) {
       return;
     }
 
-    // The server has it. If removing fails, the item is simply sent again
-    // later, which is harmless (same id = same row).
-    await outbox.remove(forUser, next.id);
+    // The server has it. Listeners run first, while the item is still in the
+    // outbox: a screen can put the server row in place of the pending one
+    // without the entry disappearing in between.
     syncedListeners.forEach((listener) => {
       try {
         listener(next, response);
@@ -111,6 +111,9 @@ async function drain(forUser: string) {
         console.warn("[sync] Listener failed", err);
       }
     });
+    // If removing fails, the item is simply sent again later, which is
+    // harmless (same id = same row).
+    await outbox.remove(forUser, next.id);
   }
 }
 

@@ -164,6 +164,25 @@ describe("syncEngine", () => {
     expect((await outbox.list(U))[0]).toMatchObject({ status: "pending", attempts: 1 });
   });
 
+  it("tells listeners while the item is still in the outbox (no gap on screen)", async () => {
+    addWorkout.mockResolvedValue({ id: "a", name: "from server" });
+    await outbox.enqueue(U, workout("a"));
+
+    let stillQueued: boolean | null = null;
+    let received: unknown = null;
+    const off = onItemSynced((item, response) => {
+      stillQueued = (outbox.peek(U) ?? []).some((i) => i.id === item.id);
+      received = response;
+    });
+    startSync(U);
+    await settle();
+    off();
+
+    expect(stillQueued).toBe(true);
+    expect(received).toEqual({ id: "a", name: "from server" });
+    expect(await outbox.list(U)).toHaveLength(0); // removed right after
+  });
+
   it("a failing listener does not affect the queue", async () => {
     addWorkout.mockResolvedValue({});
     await outbox.enqueue(U, workout("a"));

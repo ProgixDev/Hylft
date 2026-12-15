@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import ExerciseGif from "../ui/ExerciseGif";
+import LastUpdatedNote from "../ui/LastUpdatedNote";
 import { Text } from "../ui/ScaledText";
 import { useTranslation } from "react-i18next";
 
@@ -17,10 +18,12 @@ import { FONTS } from "../../constants/fonts";
 import { Theme } from "../../constants/themes";
 import { useAuth } from "../../contexts/AuthContext";
 import { useTheme } from "../../contexts/ThemeContext";
-import { api } from "../../services/api";
+import { api, workoutsHistoryPath } from "../../services/api";
+import { NetworkError } from "../../services/network";
 import { useOutboxItems, type OutboxItem } from "../../services/outbox";
 import { getProfileCache } from "../../services/preloadCache";
 import { onItemSynced } from "../../services/syncEngine";
+import { formatRelative } from "../../utils/relativeTime";
 
 type WorkoutHistoryExercise = {
   name?: string;
@@ -74,35 +77,6 @@ function formatVolume(kg: number | null, isFr: boolean) {
     .toString()
     .replace(/\B(?=(\d{3})+(?!\d))/g, isFr ? " " : ",");
   return `${grouped} kg`;
-}
-
-function formatRelative(iso: string, isFr: boolean) {
-  const then = new Date(iso).getTime();
-  if (!Number.isFinite(then)) return "";
-  const diff = Math.max(0, Date.now() - then);
-  const minutes = Math.floor(diff / 60_000);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-  const weeks = Math.floor(days / 7);
-  const months = Math.floor(days / 30);
-  const years = Math.floor(days / 365);
-
-  if (isFr) {
-    if (minutes < 1) return "à l'instant";
-    if (minutes < 60) return `il y a ${minutes} min`;
-    if (hours < 24) return `il y a ${hours}h`;
-    if (days < 7) return `il y a ${days} j`;
-    if (weeks < 4) return `il y a ${weeks} sem`;
-    if (months < 12) return `il y a ${months} mois`;
-    return `il y a ${years} an${years > 1 ? "s" : ""}`;
-  }
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  if (hours < 24) return `${hours}h ago`;
-  if (days < 7) return `${days}d ago`;
-  if (weeks < 4) return `${weeks}w ago`;
-  if (months < 12) return `${months} mo ago`;
-  return `${years}y ago`;
 }
 
 /** A workout waiting in the outbox, shaped like a server history row. */
@@ -211,6 +185,14 @@ export default function TrainingHistoryView() {
                 setSessions((prev) => prev.filter((s) => s.id !== session.id));
               } catch (err) {
                 console.warn("[TrainingHistoryView] delete failed:", err);
+                Alert.alert(
+                  t("offline.actionFailedTitle"),
+                  t(
+                    err instanceof NetworkError
+                      ? "offline.needsConnection"
+                      : "offline.actionFailedMessage",
+                  ),
+                );
               }
             },
           },
@@ -312,6 +294,7 @@ export default function TrainingHistoryView() {
 
   return (
     <View style={styles.listWrap}>
+      <LastUpdatedNote copyName={workoutsHistoryPath(PAGE_SIZE)} />
       {displayed.map((s) => {
         const exercises = Array.isArray(s.exercises) ? s.exercises : [];
         const previewExercises = exercises.slice(0, PREVIEW_EXERCISES);

@@ -44,6 +44,7 @@ import { startExerciseCatalogSync } from "../services/exerciseCatalog";
 import { startNetworkMonitoring } from "../services/network";
 import { queryClient, startQuerySync } from "../services/queryClient";
 import { startSync } from "../services/syncEngine";
+import { startRefreshAfterSync } from "../services/syncRefresh";
 import { setupWorkoutNotificationChannel } from "../services/workoutNotification";
 
 SplashScreen.preventAutoHideAsync().catch(() => {
@@ -85,10 +86,16 @@ function AppContent() {
     }
   }, [user?.id]);
 
-  // Send workouts / meals saved offline (outbox) for the signed-in user
+  // Send workouts / meals saved offline (outbox) for the signed-in user,
+  // and keep the lists saved on the phone up to date once they are sent
   useEffect(() => {
     if (!user?.id) return;
-    return startSync(user.id);
+    const stopRefresh = startRefreshAfterSync();
+    const stopSync = startSync(user.id);
+    return () => {
+      stopSync();
+      stopRefresh();
+    };
   }, [user?.id]);
 
   // Keep a copy of the exercise catalog on the phone for the offline picker
@@ -270,6 +277,7 @@ function AppContent() {
         <Stack.Screen name="settings/calorie-distribution" />
         <Stack.Screen name="settings/nutrition-goals" />
         <Stack.Screen name="dev/routes" />
+        <Stack.Screen name="dev/storage" />
         <Stack.Screen name="user/follows/[id]" />
         <Stack.Screen name="schedule/[date]" />
         <Stack.Screen name="get-started/language" />

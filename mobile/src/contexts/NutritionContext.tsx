@@ -1,6 +1,10 @@
 /**
- * NutritionContext — backend-only (Supabase via /nutrition API).
- * Source of truth is the server. No AsyncStorage, no local fallback.
+ * NutritionContext — the server (/nutrition API) is the source of truth.
+ *
+ * Offline (docs/offline-plan.md §4.7):
+ * - reads fall back to the last copy on the phone (api.ts cachedGet);
+ * - a logged meal is stored in the outbox first and sent when online; until
+ *   then it is shown from the outbox, so totals are right immediately.
  */
 import React, {
   createContext,
@@ -11,9 +15,16 @@ import React, {
   useRef,
   useState,
 } from "react";
+import * as Crypto from "expo-crypto";
+import { useTranslation } from "react-i18next";
+import { Alert } from "react-native";
 import { api } from "../services/api";
+import { NetworkError } from "../services/network";
 import type { MealEntry, MealType } from "../services/nutritionApi";
+import { outbox, useOutboxItems } from "../services/outbox";
+import { kickSync, onItemSynced } from "../services/syncEngine";
 import { toLocalDateKey } from "../utils/dateFormatter";
+import { useAuth } from "./AuthContext";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 export interface NutritionGoals {
@@ -134,17 +145,33 @@ function mapServerGoals(row: any): NutritionGoals {
 }
 
 export function NutritionProvider({ children }: { children: React.ReactNode }) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const userId = user?.id;
   const [goals, setGoals] = useState<NutritionGoals>(DEFAULT_GOALS);
   const [selectedDate, setSelectedDate] = useState<string>(getToday());
-  const [meals, setMeals] = useState<MealEntry[]>([]);
+  // Meals the server knows for the selected day
+  const [serverMeals, setMeals] = useState<MealEntry[]>([]);
+  // Meals logged on this phone and not sent yet (see outbox.ts)
+  const pendingMeals = useOutboxItems(userId, "meal.create");
+  const meals = useMemo<MealEntry[]>(() => {
+    const known = new Set(serverMeals.map((m) => m.id));
+    const waiting = pendingMeals
+      .filter((item) => item.payload.date === selectedDate && !known.has(item.id))
+      .map((item) =>
+        mapServerMeal({ ...item.payload, user_id: userId, logged_at: item.createdAt }),
+      );
+    return waiting.length > 0 ? [...serverMeals, ...waiting] : serverMeals;
+  }, [serverMeals, pendingMeals, selectedDate, userId]);
   const [daily, setDaily] = useState<AlimentationDaily>(EMPTY_DAILY);
   const [isLoading, setIsLoading] = useState(true);
 
   // Debounce timers for daily upserts
   const dailyDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // ── Load goals once on mount ───────────────────────────────────────────
+  // ── Load goals for the signed-in user ──────────────────────────────────
   useEffect(() => {
+    if (!userId) return;
     (async () => {
       try {
         const serverGoals = await api.getNutritionGoals();
@@ -153,7 +180,7 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
         console.warn("[NutritionContext] Load goals failed:", error);
       }
     })();
-  }, []);
+  }, [userId]);
 
   // ── Load summary for selectedDate ──────────────────────────────────────
   const loadSummary = useCallback(async (date: string) => {
@@ -173,8 +200,34 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (!userId) return;
     loadSummary(selectedDate);
-  }, [selectedDate, loadSummary]);
+  }, [userId, selectedDate, loadSummary]);
+
+  // A meal logged offline reached the server: show the server row in place of
+  // the pending one (the day's copy on the phone is refreshed by syncRefresh.ts).
+  const selectedDateRef = useRef(selectedDate);
+  const cancelledMealsRef = useRef(new Set<string>());
+  useEffect(() => {
+    selectedDateRef.current = selectedDate;
+  }, [selectedDate]);
+
+  useEffect(
+    () =>
+      onItemSynced((item, response) => {
+        if (item.type !== "meal.create") return;
+        // Deleted by the user while it was being sent: remove it from the server
+        if (cancelledMealsRef.current.delete(item.id)) {
+          api.deleteMeal(item.id).catch(() => {});
+          return;
+        }
+        const row = mapServerMeal(response);
+        if (row.date === selectedDateRef.current) {
+          setMeals((prev) => (prev.some((m) => m.id === row.id) ? prev : [...prev, row]));
+        }
+      }),
+    [],
+  );
 
   // ── Actions ────────────────────────────────────────────────────────────
   const selectDate = useCallback((date: string) => {
@@ -187,8 +240,15 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
 
   const addMeal = useCallback(
     async (meal: Omit<MealEntry, "id" | "userId" | "loggedAt">) => {
-      try {
-        const row = await api.addMeal({
+      if (!userId) throw new Error("Not signed in");
+      // The id is fixed here: sending the same meal twice creates it once.
+      // Stored on the phone first (throws if that fails), sent when online.
+      const id = Crypto.randomUUID();
+      await outbox.enqueue(userId, {
+        id,
+        type: "meal.create",
+        payload: {
+          id,
           date: meal.date,
           meal_type: meal.mealType,
           food_id: meal.foodId,
@@ -199,29 +259,41 @@ export function NutritionProvider({ children }: { children: React.ReactNode }) {
           protein: meal.protein,
           carbs: meal.carbs,
           fat: meal.fat,
-        });
-        const mapped = mapServerMeal(row);
-        if (mapped.date === selectedDate) {
-          setMeals((prev) => [...prev, mapped]);
-        }
-      } catch (error) {
-        console.warn("[NutritionContext] addMeal failed:", error);
-        throw error;
-      }
+          logged_at: new Date().toISOString(),
+        },
+      });
+      kickSync();
     },
-    [selectedDate],
+    [userId],
   );
 
-  const removeMeal = useCallback(async (mealId: string) => {
-    const prev = meals;
-    setMeals((m) => m.filter((x) => x.id !== mealId));
-    try {
-      await api.deleteMeal(mealId);
-    } catch (error) {
-      console.warn("[NutritionContext] deleteMeal failed, reverting:", error);
-      setMeals(prev);
-    }
-  }, [meals]);
+  const removeMeal = useCallback(
+    async (mealId: string) => {
+      if (!userId) return;
+      // Not sent yet: cancel it on the phone, there is nothing to delete online
+      if (await outbox.remove(userId, mealId)) {
+        cancelledMealsRef.current.add(mealId);
+        return;
+      }
+      const prev = serverMeals;
+      setMeals((m) => m.filter((x) => x.id !== mealId));
+      try {
+        await api.deleteMeal(mealId);
+      } catch (error) {
+        console.warn("[NutritionContext] deleteMeal failed, reverting:", error);
+        setMeals(prev);
+        Alert.alert(
+          t("offline.actionFailedTitle"),
+          t(
+            error instanceof NetworkError
+              ? "offline.needsConnection"
+              : "offline.actionFailedMessage",
+          ),
+        );
+      }
+    },
+    [userId, serverMeals, t],
+  );
 
   const updateGoals = useCallback(async (patch: Partial<NutritionGoals>) => {
     const next = { ...goals, ...patch };

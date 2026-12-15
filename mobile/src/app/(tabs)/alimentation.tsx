@@ -25,7 +25,8 @@ import { useHealth } from "../../contexts/HealthContext";
 import { useNutrition } from "../../contexts/NutritionContext";
 import { useTheme } from "../../contexts/ThemeContext";
 import { TutorialTarget } from "../../contexts/TutorialTargetContext";
-import { api } from "../../services/api";
+import LastUpdatedNote from "../../components/ui/LastUpdatedNote";
+import { api, nutritionSummaryPath } from "../../services/api";
 import type { MealType } from "../../services/nutritionApi";
 import { WeightHistory } from "../../services/weightHistory";
 import {
@@ -456,6 +457,8 @@ export default function Alimentation() {
             </Pressable>
           </View>
         </View>
+
+        <LastUpdatedNote copyName={nutritionSummaryPath(selectedDate)} />
 
         {/* ── Nouveau Résumé "Mes calories" ────────────────────── */}
         <View style={styles.calorieCard}>

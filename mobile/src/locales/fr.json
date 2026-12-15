@@ -2999,6 +2999,18 @@
     "needsConnection": "Cette action nécessite une connexion Internet.",
     "actionFailedMessage": "Une erreur est survenue. Réessayez.",
     "onlineOnly": "Disponible en ligne",
-    "lastUpdated": "Mis à jour {{when}}"
+    "lastUpdated": "Mis à jour {{when}}",
+    "bannerPending": "Hors ligne · {{count}} en attente d'envoi",
+    "issues": {
+      "pill": "{{count}} non synchronisé(s) · voir",
+      "title": "Problème de synchronisation",
+      "intro": "Le serveur a refusé ces éléments. Ils sont toujours sur votre téléphone : réessayez, ou supprimez-les.",
+      "workout": "Séance",
+      "meal": "Repas",
+      "retry": "Réessayer",
+      "deleteTitle": "Supprimer cet élément ?",
+      "deleteMessage": "Il sera supprimé du téléphone et ne sera jamais envoyé."
+    },
+    "signOutPending": "{{count}} élément(s) pas encore envoyé(s). Ils resteront sur ce téléphone et seront envoyés à votre prochaine connexion avec ce compte."
   }
 }

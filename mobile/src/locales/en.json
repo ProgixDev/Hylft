@@ -2999,6 +2999,18 @@
     "needsConnection": "This action needs an internet connection.",
     "actionFailedMessage": "Something went wrong. Please try again.",
     "onlineOnly": "Available online",
-    "lastUpdated": "Updated {{when}}"
+    "lastUpdated": "Updated {{when}}",
+    "bannerPending": "Offline · {{count}} waiting to send",
+    "issues": {
+      "pill": "{{count}} not synced · view",
+      "title": "Sync problem",
+      "intro": "The server refused these items. They are still on your phone: try again, or delete them.",
+      "workout": "Workout",
+      "meal": "Meal",
+      "retry": "Try again",
+      "deleteTitle": "Delete this item?",
+      "deleteMessage": "It will be removed from the phone and never sent."
+    },
+    "signOutPending": "{{count}} item(s) not sent yet. They stay on this phone and will be sent the next time you sign in with this account."
   }
 }

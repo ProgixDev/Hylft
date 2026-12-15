@@ -30,7 +30,10 @@ import { useHealth } from "../../contexts/HealthContext";
 import { useNutrition } from "../../contexts/NutritionContext";
 import { useTheme } from "../../contexts/ThemeContext";
 import { HealthService, type DailySteps, type DailyCaloriesBurned } from "../../services/healthService";
-import { api } from "../../services/api";
+import LastUpdatedNote from "../../components/ui/LastUpdatedNote";
+import { usePendingWorkouts } from "../../hooks/usePendingWorkouts";
+import { mergePendingWorkouts } from "../../utils/pendingWorkouts";
+import { api, PROFILE_PATH } from "../../services/api";
 import {
   DEFAULT_USER_STATS,
   getProfileCache,
@@ -376,7 +379,7 @@ export default function Profile() {
   const [healthBusy, setHealthBusy] = useState(false);
 
   // ── Period history states (for weekly, monthly, 3months, 6months) ──
-  const [periodWorkouts, setPeriodWorkouts] = useState<any[]>([]);
+  const [serverPeriodWorkouts, setPeriodWorkouts] = useState<any[]>([]);
   const [periodNutrition, setPeriodNutrition] = useState<any[]>([]);
   const [periodSteps, setPeriodSteps] = useState<DailySteps[]>([]);
   const [periodCaloriesBurned, setPeriodCaloriesBurned] = useState<DailyCaloriesBurned[]>([]);
@@ -448,6 +451,17 @@ export default function Profile() {
     const endStr = toLocalDateString(end);
     return { start, end, startStr, endStr };
   }, [activityPeriod]);
+
+  // Workouts finished offline count in the period before they are synced
+  const pendingWorkouts = usePendingWorkouts();
+  const periodWorkouts = useMemo(
+    () =>
+      mergePendingWorkouts(serverPeriodWorkouts, pendingWorkouts, {
+        start: periodDateRange.startStr,
+        end: periodDateRange.endStr,
+      }) as any[],
+    [serverPeriodWorkouts, pendingWorkouts, periodDateRange],
+  );
 
   // Fetch period data (workouts, nutrition, steps, calories burned)
   useEffect(() => {
@@ -901,6 +915,8 @@ export default function Profile() {
           onPrimaryPress={() => router.push("/settings/edit-profile" as any)}
           onSecondaryPress={() => setShareOpen(true)}
         />
+
+        <LastUpdatedNote copyName={PROFILE_PATH} />
 
         {/* ── Activity Section ───────────────────────────────────── */}
         <Text style={styles.sectionTitle}>{isFr ? "Activité" : "Activity"}</Text>

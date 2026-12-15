@@ -15,6 +15,7 @@ import ConfirmationModal from "../../components/ui/ConfirmationModal";
 import { useTranslation } from "react-i18next";
 import { Theme, ThemeType } from "../../constants/themes";
 import { useAuth } from "../../contexts/AuthContext";
+import { useOutboxItems } from "../../services/outbox";
 import { useHealth } from "../../contexts/HealthContext";
 import { useI18n } from "../../contexts/I18nContext";
 import { FontScaleKey, useFontSize } from "../../contexts/FontSizeContext";
@@ -306,7 +307,8 @@ function SettingsRow({
 
 export default function Settings() {
   const { t } = useTranslation();
-  const { signOut } = useAuth();
+  const { signOut, user } = useAuth();
+  const unsentCount = useOutboxItems(user?.id).length;
   const { language, setLanguage } = useI18n();
   const router = useRouter();
   const { theme, themeType, setTheme } = useTheme();
@@ -894,7 +896,12 @@ export default function Settings() {
         variant="destructive"
         icon="log-out-outline"
         title={t("settings.logOut")}
-        message={t("settings.logOutConfirm")}
+        message={
+          // Workouts / meals saved offline and not sent yet are kept, not lost
+          unsentCount > 0
+            ? `${t("settings.logOutConfirm")}\n\n${t("offline.signOutPending", { count: unsentCount })}`
+            : t("settings.logOutConfirm")
+        }
         confirmLabel={t("settings.logOut")}
         cancelLabel={t("common.cancel")}
         onCancel={() => setLogoutModalVisible(false)}

@@ -2,9 +2,17 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isAuthRetryableFetchError, Session, User } from "@supabase/supabase-js";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { api } from "../services/api";
 import { clearAllCachedHistory } from "../services/foodHistoryCache";
+import { clearOfflineCopies, setOfflineCopyUser } from "../services/offlineCopy";
 import { clearQueryCache } from "../services/queryClient";
 import { supabase } from "../services/supabase";
 
@@ -87,6 +95,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     if (writes.length > 0) await AsyncStorage.multiSet(writes);
   };
+
+  // Offline copies of read requests are per user. A layout effect runs before
+  // every other effect of the same render, so the data effects that react to
+  // a sign-in (nutrition, health, …) already find their copies.
+  const sessionUserId = session?.user?.id ?? null;
+  useLayoutEffect(() => {
+    setOfflineCopyUser(sessionUserId);
+  }, [sessionUserId]);
 
   const refreshUserProfile = useCallback(async (): Promise<UserProfile | null> => {
     if (!session) return null;
@@ -270,6 +286,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await supabase.auth.signOut();
     await clearAllCachedHistory();
     await clearQueryCache();
+    await clearOfflineCopies();
   };
 
   const hasCompletedOnboarding = async () => {
