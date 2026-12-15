@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Image } from "expo-image";
+import ExerciseGif from "../../../components/ui/ExerciseGif";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
@@ -148,25 +148,21 @@ export default function ExerciseDetailPage() {
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* GIF Preview */}
         <View style={styles.videoContainer}>
-          {exerciseData.gifUrl ? (
-            <Image
-              source={{
-                uri: exerciseData.gifUrl,
-                headers: { "User-Agent": "Mozilla/5.0" },
-              }}
-              style={styles.video}
-              contentFit="cover"
-              transition={300}
-            />
-          ) : (
-            <View style={styles.videoPlaceholder}>
-              <Ionicons
-                name="barbell-outline"
-                size={44}
-                color={theme.foreground.gray}
-              />
-            </View>
-          )}
+          <ExerciseGif
+            uri={exerciseData.gifUrl}
+            style={styles.video}
+            contentFit="cover"
+            transition={300}
+            fallback={
+              <View style={styles.videoPlaceholder}>
+                <Ionicons
+                  name="barbell-outline"
+                  size={44}
+                  color={theme.foreground.gray}
+                />
+              </View>
+            }
+          />
         </View>
 
         {/* Exercise name + tags */}

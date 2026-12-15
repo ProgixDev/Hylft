@@ -1,5 +1,4 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Image as ExpoImage } from "expo-image";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -10,6 +9,8 @@ import {
   StyleSheet,
   View,
 } from "react-native";
+import ExerciseGif from "../ui/ExerciseGif";
+import LastUpdatedNote from "../ui/LastUpdatedNote";
 import { Text } from "../ui/ScaledText";
 import { useTranslation } from "react-i18next";
 
@@ -17,8 +18,12 @@ import { FONTS } from "../../constants/fonts";
 import { Theme } from "../../constants/themes";
 import { useAuth } from "../../contexts/AuthContext";
 import { useTheme } from "../../contexts/ThemeContext";
-import { api } from "../../services/api";
+import { api, workoutsHistoryPath } from "../../services/api";
+import { NetworkError } from "../../services/network";
+import { useOutboxItems, type OutboxItem } from "../../services/outbox";
 import { getProfileCache } from "../../services/preloadCache";
+import { onItemSynced } from "../../services/syncEngine";
+import { formatRelative } from "../../utils/relativeTime";
 
 type WorkoutHistoryExercise = {
   name?: string;
@@ -44,6 +49,8 @@ type WorkoutHistoryRow = {
   exercise_count: number | null;
   exercises: WorkoutHistoryExercise[] | null;
   created_at: string;
+  /** Saved on the phone, not on the server yet (offline outbox) */
+  syncState?: "pending" | "failed";
 };
 
 type HistoryResponse = {
@@ -72,34 +79,31 @@ function formatVolume(kg: number | null, isFr: boolean) {
   return `${grouped} kg`;
 }
 
-function formatRelative(iso: string, isFr: boolean) {
-  const then = new Date(iso).getTime();
-  if (!Number.isFinite(then)) return "";
-  const diff = Math.max(0, Date.now() - then);
-  const minutes = Math.floor(diff / 60_000);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-  const weeks = Math.floor(days / 7);
-  const months = Math.floor(days / 30);
-  const years = Math.floor(days / 365);
-
-  if (isFr) {
-    if (minutes < 1) return "à l'instant";
-    if (minutes < 60) return `il y a ${minutes} min`;
-    if (hours < 24) return `il y a ${hours}h`;
-    if (days < 7) return `il y a ${days} j`;
-    if (weeks < 4) return `il y a ${weeks} sem`;
-    if (months < 12) return `il y a ${months} mois`;
-    return `il y a ${years} an${years > 1 ? "s" : ""}`;
-  }
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  if (hours < 24) return `${hours}h ago`;
-  if (days < 7) return `${days}d ago`;
-  if (weeks < 4) return `${weeks}w ago`;
-  if (months < 12) return `${months} mo ago`;
-  return `${years}y ago`;
+/** A workout waiting in the outbox, shaped like a server history row. */
+function toPendingRow(item: OutboxItem): WorkoutHistoryRow {
+  const p = item.payload as Partial<WorkoutHistoryRow>;
+  return {
+    id: item.id,
+    name: p.name ?? null,
+    date: p.date ?? item.createdAt.slice(0, 10),
+    start_time: p.start_time ?? null,
+    end_time: p.end_time ?? null,
+    duration_minutes: p.duration_minutes ?? null,
+    calories_burned: p.calories_burned ?? null,
+    source: p.source ?? null,
+    routine_id: p.routine_id ?? null,
+    total_volume_kg: p.total_volume_kg ?? null,
+    total_sets: p.total_sets ?? null,
+    completed_sets: p.completed_sets ?? null,
+    exercise_count: p.exercise_count ?? null,
+    exercises: (p.exercises as WorkoutHistoryExercise[] | undefined) ?? null,
+    created_at: item.createdAt,
+    syncState: item.status,
+  };
 }
+
+/** When the workout was done: start time, not when it reached the server. */
+const sessionTime = (s: WorkoutHistoryRow) => s.start_time || s.created_at || s.date;
 
 function initialOf(name: string | null | undefined) {
   const s = (name || "").trim();
@@ -181,6 +185,14 @@ export default function TrainingHistoryView() {
                 setSessions((prev) => prev.filter((s) => s.id !== session.id));
               } catch (err) {
                 console.warn("[TrainingHistoryView] delete failed:", err);
+                Alert.alert(
+                  t("offline.actionFailedTitle"),
+                  t(
+                    err instanceof NetworkError
+                      ? "offline.needsConnection"
+                      : "offline.actionFailedMessage",
+                  ),
+                );
               }
             },
           },
@@ -194,6 +206,34 @@ export default function TrainingHistoryView() {
     void loadFirstPage();
   }, [loadFirstPage]);
 
+  // Workouts saved offline: shown first with a badge until the server has them
+  const pendingItems = useOutboxItems(user?.id, "workout.create");
+  const displayed = useMemo(() => {
+    const serverIds = new Set(sessions.map((s) => s.id));
+    const pending = pendingItems
+      .filter((i) => !serverIds.has(i.id))
+      .map(toPendingRow)
+      .sort((a, b) => sessionTime(b).localeCompare(sessionTime(a)));
+    return [...pending, ...sessions];
+  }, [pendingItems, sessions]);
+
+  // A pending workout just reached the server: show the server version
+  useEffect(
+    () =>
+      onItemSynced(async (item) => {
+        if (item.type !== "workout.create") return;
+        try {
+          const res = (await api.getWorkoutsHistory(PAGE_SIZE, null)) as HistoryResponse;
+          setSessions(res?.items ?? []);
+          setCursor(res?.nextCursor ?? null);
+          setStatus("ready");
+        } catch {
+          // Keep what is shown; the next refresh will catch up
+        }
+      }),
+    [],
+  );
+
   if (status === "loading") {
     return (
       <View style={styles.stateWrap}>
@@ -202,7 +242,7 @@ export default function TrainingHistoryView() {
     );
   }
 
-  if (status === "error") {
+  if (status === "error" && displayed.length === 0) {
     return (
       <View style={styles.stateWrap}>
         <Ionicons
@@ -224,7 +264,7 @@ export default function TrainingHistoryView() {
     );
   }
 
-  if (sessions.length === 0) {
+  if (displayed.length === 0) {
     return (
       <View style={styles.emptyWrap}>
         <View style={styles.emptyIconCircle}>
@@ -254,7 +294,8 @@ export default function TrainingHistoryView() {
 
   return (
     <View style={styles.listWrap}>
-      {sessions.map((s) => {
+      <LastUpdatedNote copyName={workoutsHistoryPath(PAGE_SIZE)} />
+      {displayed.map((s) => {
         const exercises = Array.isArray(s.exercises) ? s.exercises : [];
         const previewExercises = exercises.slice(0, PREVIEW_EXERCISES);
         const moreCount = Math.max(0, exercises.length - PREVIEW_EXERCISES);
@@ -277,23 +318,47 @@ export default function TrainingHistoryView() {
                   {displayName || t("home.history.untitled")}
                 </Text>
                 <Text style={styles.timeAgo} numberOfLines={1}>
-                  {formatRelative(s.created_at || s.date, isFr)}
+                  {formatRelative(sessionTime(s), isFr)}
                 </Text>
+                {s.syncState && (
+                  <View style={styles.syncBadge}>
+                    <Ionicons
+                      name={s.syncState === "failed" ? "alert-circle-outline" : "cloud-upload-outline"}
+                      size={12}
+                      color={s.syncState === "failed" ? "#E5484D" : theme.foreground.gray}
+                    />
+                    <Text
+                      style={[
+                        styles.syncBadgeText,
+                        s.syncState === "failed" && { color: "#E5484D" },
+                      ]}
+                    >
+                      {t(
+                        s.syncState === "failed"
+                          ? "home.history.syncFailed"
+                          : "home.history.syncPending",
+                      )}
+                    </Text>
+                  </View>
+                )}
               </View>
-              <Pressable
-                onPress={() => handleDeleteSession(s)}
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.moreBtn,
-                  pressed && { opacity: 0.6 },
-                ]}
-              >
-                <Ionicons
-                  name="ellipsis-horizontal"
-                  size={20}
-                  color={theme.foreground.gray}
-                />
-              </Pressable>
+              {/* Not on the server yet: nothing to delete there */}
+              {!s.syncState && (
+                <Pressable
+                  onPress={() => handleDeleteSession(s)}
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.moreBtn,
+                    pressed && { opacity: 0.6 },
+                  ]}
+                >
+                  <Ionicons
+                    name="ellipsis-horizontal"
+                    size={20}
+                    color={theme.foreground.gray}
+                  />
+                </Pressable>
+              )}
             </View>
 
             {/* Title */}
@@ -335,21 +400,20 @@ export default function TrainingHistoryView() {
               return (
                 <View key={idx} style={styles.exerciseRow}>
                   <View style={styles.exerciseThumb}>
-                    {ex.gif_url || ex.image_url ? (
-                      <ExpoImage
-                        source={{ uri: (ex.gif_url ?? ex.image_url) as string }}
-                        style={styles.exerciseImg}
-                        contentFit="cover"
-                        autoplay={false}
-                        transition={120}
-                      />
-                    ) : (
-                      <Ionicons
-                        name="barbell"
-                        size={20}
-                        color={theme.primary.main}
-                      />
-                    )}
+                    <ExerciseGif
+                      uri={ex.gif_url || ex.image_url}
+                      style={styles.exerciseImg}
+                      contentFit="cover"
+                      autoplay={false}
+                      transition={120}
+                      fallback={
+                        <Ionicons
+                          name="barbell"
+                          size={20}
+                          color={theme.primary.main}
+                        />
+                      }
+                    />
                   </View>
                   <Text style={styles.exerciseText} numberOfLines={1}>
                     {t("home.history.setsCount", {
@@ -451,6 +515,17 @@ const createStyles = (theme: Theme) =>
       fontSize: 12,
       color: theme.foreground.gray,
       marginTop: 1,
+    },
+    syncBadge: {
+      flexDirection: "row" as const,
+      alignItems: "center" as const,
+      gap: 4,
+      marginTop: 3,
+    },
+    syncBadgeText: {
+      fontFamily: FONTS.semiBold,
+      fontSize: 11,
+      color: theme.foreground.gray,
     },
     cardTitle: {
       fontFamily: FONTS.bold,

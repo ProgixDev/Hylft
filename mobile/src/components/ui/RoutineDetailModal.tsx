@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Image } from "expo-image";
+import ExerciseGif from "./ExerciseGif";
 import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -253,27 +253,23 @@ export default function RoutineDetailModal({
               <View key={exercise.id} style={styles.exerciseCard}>
                 <View style={styles.exerciseHeader}>
                   <View style={styles.exerciseThumbWrap}>
-                    {exercise.gifUrl ? (
-                      <Image
-                        source={{
-                          uri: exercise.gifUrl,
-                          headers: { "User-Agent": "Mozilla/5.0" },
-                        }}
-                        style={styles.exerciseThumb}
-                        contentFit="cover"
-                        transition={150}
-                      />
-                    ) : (
-                      <View
-                        style={[styles.exerciseThumb, styles.exerciseThumbPlaceholder]}
-                      >
-                        <Ionicons
-                          name="barbell-outline"
-                          size={22}
-                          color={theme.foreground.gray}
-                        />
-                      </View>
-                    )}
+                    <ExerciseGif
+                      uri={exercise.gifUrl}
+                      style={styles.exerciseThumb}
+                      contentFit="cover"
+                      transition={150}
+                      fallback={
+                        <View
+                          style={[styles.exerciseThumb, styles.exerciseThumbPlaceholder]}
+                        >
+                          <Ionicons
+                            name="barbell-outline"
+                            size={22}
+                            color={theme.foreground.gray}
+                          />
+                        </View>
+                      }
+                    />
                     <View style={styles.exerciseIndexBadge}>
                       <Text style={styles.exerciseIndex}>{index + 1}</Text>
                     </View>

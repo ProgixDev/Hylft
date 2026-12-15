@@ -529,7 +529,13 @@
     "exercisesDone": "Exercices",
     "shareWorkout": "Publier sur le fil",
     "close": "Fermer",
-    "postCaption": "🏋️ Je viens de terminer {{name}} ! 💪 Soulevé {{volume}} kg en {{duration}} min · {{exercises}} exercices · {{sets}} séries"
+    "postCaption": "🏋️ Je viens de terminer {{name}} ! 💪 Soulevé {{volume}} kg en {{duration}} min · {{exercises}} exercices · {{sets}} séries",
+    "saveFailedTitle": "Séance non enregistrée",
+    "saveFailedMessage": "Le téléphone n'a pas pu enregistrer la séance (stockage plein ?). Elle reste ouverte : libérez de l'espace puis réessayez.",
+    "resumeTitle": "Séance en cours",
+    "resumeMessage": "Une séance commencée il y a plus de 12 heures n'a pas été terminée. Voulez-vous la reprendre ?",
+    "resumeContinue": "Reprendre",
+    "resumeDiscard": "Abandonner"
   },
   "shareWorkout": {
     "title": "Nouveau post",
@@ -777,7 +783,9 @@
       "deleteSession": "Supprimer la séance",
       "deleteSessionTitle": "Supprimer cette séance ?",
       "deleteSessionMessage": "Cette action est irréversible.",
-      "cancel": "Annuler"
+      "cancel": "Annuler",
+      "syncPending": "En attente de synchro",
+      "syncFailed": "Échec de la synchro"
     }
   },
   "schedule": {
@@ -1109,7 +1117,6 @@
     "markAsWarmup": "Marquer comme échauffement",
     "markAsWorking": "Marquer comme série de travail",
     "removeSet": "Supprimer la série",
-    "finish": "Terminer",
     "noSets": "Aucune série enregistrée",
     "seeExercise": "Voir l'exercice",
     "newWeightPR": "Nouveau record ! Tu as soulevé plus lourd au {{exercise}} !",
@@ -2985,5 +2992,26 @@
     "title": "Choisissez votre langue",
     "subtitle": "Vous pouvez le modifier plus tard dans les paramètres",
     "continue": "Continuer"
+  },
+  "offline": {
+    "banner": "Hors ligne · vos données restent sur le téléphone",
+    "actionFailedTitle": "Action impossible",
+    "needsConnection": "Cette action nécessite une connexion Internet.",
+    "actionFailedMessage": "Une erreur est survenue. Réessayez.",
+    "onlineOnly": "Disponible en ligne",
+    "lastUpdated": "Mis à jour {{when}}",
+    "bannerPending": "Hors ligne · {{count}} en attente d'envoi",
+    "issues": {
+      "pill": "{{count}} non synchronisé(s) · voir",
+      "title": "Problème de synchronisation",
+      "intro": "Le serveur a refusé ces éléments. Ils sont toujours sur votre téléphone : réessayez, ou supprimez-les.",
+      "workout": "Séance",
+      "meal": "Repas",
+      "retry": "Réessayer",
+      "deleteTitle": "Supprimer cet élément ?",
+      "deleteMessage": "Il sera supprimé du téléphone et ne sera jamais envoyé.",
+      "daily": "Eau, poids, notes"
+    },
+    "signOutPending": "{{count}} élément(s) pas encore envoyé(s). Ils resteront sur ce téléphone et seront envoyés à votre prochaine connexion avec ce compte."
   }
 }

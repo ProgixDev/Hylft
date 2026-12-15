@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { UpsertSnapshotDto } from './dto/upsert-snapshot.dto';
@@ -56,16 +56,19 @@ export class HealthService {
   async upsertSnapshot(userId: string, dto: UpsertSnapshotDto) {
     const { data, error } = await this.supabase
       .from('daily_health_snapshots')
-      .upsert({
-        user_id: userId,
-        date: dto.date,
-        steps: dto.steps,
-        calories_burned: dto.calories_burned,
-        active_minutes: dto.active_minutes ?? 0,
-        distance_km: dto.distance_km ?? 0,
-        water_ml: dto.water_ml ?? 0,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'user_id,date' })
+      .upsert(
+        {
+          user_id: userId,
+          date: dto.date,
+          steps: dto.steps,
+          calories_burned: dto.calories_burned,
+          active_minutes: dto.active_minutes ?? 0,
+          distance_km: dto.distance_km ?? 0,
+          water_ml: dto.water_ml ?? 0,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id,date' },
+      )
       .select()
       .single();
 
@@ -100,14 +103,24 @@ export class HealthService {
     return data ?? [];
   }
 
+  /**
+   * Idempotent: the app may send the same workout (same client `id`) several
+   * times when it syncs after being offline. See log_workout() in
+   * supabase/migrations/20261215090000_offline_idempotent_writes.sql.
+   */
   async addWorkout(userId: string, dto: CreateWorkoutLogDto) {
-    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    // A client id means a new app version, which no longer calls
+    // POST /routines/:id/completed: count the routine here instead.
+    const countRoutine = !!dto.id;
+    const id =
+      dto.id ??
+      Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-    const { data, error } = await this.supabase
-      .from('workout_logs')
-      .insert({
+    const { data, error } = await this.supabase.rpc('log_workout', {
+      p_user_id: userId,
+      p_count_routine: countRoutine,
+      p_row: {
         id,
-        user_id: userId,
         name: dto.name,
         workout_type: dto.workout_type ?? 'general',
         date: dto.date,
@@ -123,10 +136,12 @@ export class HealthService {
         exercise_count: dto.exercise_count ?? 0,
         exercises: dto.exercises ?? null,
         notes: dto.notes ?? null,
-      })
-      .select()
-      .single();
+      },
+    });
 
+    if (error?.code === '23505') {
+      throw new ConflictException('Workout id already used');
+    }
     if (error) throw error;
     return data;
   }
@@ -139,14 +154,16 @@ export class HealthService {
     let query = this.supabase
       .from('workout_logs')
       .select(
-        'id, name, date, start_time, end_time, duration_minutes, calories_burned, source, routine_id, total_volume_kg, total_sets, completed_sets, exercise_count, exercises, created_at',
+        'id, name, date, start_time, end_time, duration_minutes, calories_burned, source, routine_id, total_volume_kg, total_sets, completed_sets, exercise_count, exercises, created_at, sort_at',
       )
       .eq('user_id', userId)
-      .order('created_at', { ascending: false })
+      // sort_at = coalesce(start_time, created_at): a workout synced late
+      // still appears when it was done
+      .order('sort_at', { ascending: false })
       .limit(limit);
 
     if (before) {
-      query = query.lt('created_at', before);
+      query = query.lt('sort_at', before);
     }
 
     const { data, error } = await query;
@@ -154,7 +171,7 @@ export class HealthService {
 
     const rows = data ?? [];
     const nextCursor =
-      rows.length === limit ? rows[rows.length - 1].created_at : null;
+      rows.length === limit ? rows[rows.length - 1].sort_at : null;
     return { items: rows, nextCursor };
   }
 

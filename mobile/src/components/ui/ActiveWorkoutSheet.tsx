@@ -34,7 +34,7 @@ import {
 } from "../../contexts/ActiveWorkoutContext";
 import { useTheme } from "../../contexts/ThemeContext";
 import { Routine } from "../../data/mockData";
-import { formatDisplayDate, formatTime } from "../../utils/dateFormatter";
+import { formatDisplayDate } from "../../utils/dateFormatter";
 import {
   translateExerciseName,
   translateExerciseTerm,
@@ -117,6 +117,7 @@ const ActiveWorkoutSheet = forwardRef<BottomSheet, ActiveWorkoutSheetProps>(
     const {
       activeWorkout,
       discardWorkout,
+      saveWorkout,
       setIsExpanded,
       removeExerciseFromWorkout,
       addSetToExercise,
@@ -158,7 +159,7 @@ const ActiveWorkoutSheet = forwardRef<BottomSheet, ActiveWorkoutSheetProps>(
       setSaveModalVisible(true);
     }, []);
 
-    const handleConfirmSave = useCallback(() => {
+    const handleConfirmSave = useCallback(async () => {
       if (!activeWorkout) return;
 
       const durationMins = Math.max(0, Math.round(activeWorkout.duration / 60));
@@ -177,64 +178,14 @@ const ActiveWorkoutSheet = forwardRef<BottomSheet, ActiveWorkoutSheetProps>(
         });
       });
 
-      // Map active workout -> mockData.Workout
-      const toSave = {
-        id: `w-${Date.now()}`,
-        userId: "1",
-        name: tempWorkoutName,
-        date: new Date().toISOString().split("T")[0],
-        startTime: formatTime(new Date()),
-        endTime: formatTime(new Date()),
-        duration: durationMins,
-        caloriesBurned: 0,
-        exercises: activeWorkout.exercises.map((ex) => ({
-          id: ex.id,
-          name: ex.name,
-          sets: ex.sets.length,
-          reps: ex.sets[0]?.reps || "",
-          weight: ex.sets[0]?.kg ? `${ex.sets[0].kg} kg` : undefined,
-        })),
-        notes: undefined,
-      };
-
-      // Persist to server
+      // On disk first, sent to the server when online (outbox). If even the
+      // phone could not store it, keep the session open and tell the user.
       try {
-        const { api } = require("../../services/api");
-        const completedSetsCount = activeWorkout.exercises.reduce(
-          (count: number, ex: any) =>
-            count + ex.sets.filter((s: any) => s.isCompleted).length,
-          0,
-        );
-        const totalSetsCount = activeWorkout.exercises.reduce(
-          (count: number, ex: any) => count + ex.sets.length,
-          0,
-        );
-        api.addWorkout({
-          name: tempWorkoutName,
-          workout_type: "strength",
-          date: new Date().toISOString().split("T")[0],
-          start_time: new Date(Date.now() - durationMins * 60000).toISOString(),
-          end_time: new Date().toISOString(),
-          duration_minutes: durationMins,
-          calories_burned: Math.round(durationMins * 6),
-          source: "manual",
-          total_volume_kg: Number(totalKg.toFixed(2)),
-          total_sets: totalSetsCount,
-          completed_sets: completedSetsCount,
-          exercise_count: activeWorkout.exercises.length,
-          exercises: activeWorkout.exercises.map((ex: any) => ({
-            name: ex.name,
-            exercise_id: ex.exerciseId ?? null,
-            gif_url: ex.gifUrl ?? null,
-            sets: ex.sets.map((s: any) => ({
-              kg: s.kg,
-              reps: s.reps,
-              completed: s.isCompleted,
-            })),
-          })),
-        }).catch((err: any) => console.warn("Server save failed:", err));
+        await saveWorkout(tempWorkoutName);
       } catch (err) {
-        console.warn("addWorkout failed:", err);
+        console.warn("[ActiveWorkoutSheet] Save failed:", err);
+        Alert.alert(t("workout.saveFailedTitle"), t("workout.saveFailedMessage"));
+        return;
       }
 
       // Show summary modal
@@ -247,7 +198,7 @@ const ActiveWorkoutSheet = forwardRef<BottomSheet, ActiveWorkoutSheetProps>(
       });
       setSaveModalVisible(false);
       setSummaryVisible(true);
-    }, [activeWorkout, tempWorkoutName]);
+    }, [activeWorkout, tempWorkoutName, saveWorkout, t]);
 
     const handleCloseSummary = useCallback(() => {
       setSummaryVisible(false);

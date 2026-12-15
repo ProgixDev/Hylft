@@ -7,9 +7,28 @@ import React, {
   useRef,
   useState,
 } from "react";
+import * as Crypto from "expo-crypto";
+/* eslint-disable import/no-named-as-default-member */
+import i18n from "i18next";
+import { Alert, AppState } from "react-native";
 import { Routine } from "../data/mockData";
-import { api } from "../services/api";
+import {
+  clearActiveWorkout,
+  elapsedSeconds,
+  loadActiveWorkout,
+  NEW_TIMING,
+  pauseTiming,
+  resumeTiming,
+  saveActiveWorkout,
+  STALE_SESSION_MS,
+  type StoredActiveWorkout,
+  type WorkoutTiming,
+} from "../services/activeWorkoutStore";
+import { prefetchExerciseGifs, routineGifUrls } from "../services/exerciseMedia";
+import { outbox } from "../services/outbox";
+import { kickSync, onItemSynced } from "../services/syncEngine";
 import { estimateCaloriesBurned } from "../utils/calorieEstimator";
+import { toLocalDateKey } from "../utils/dateFormatter";
 import {
   dismissWorkoutNotification,
   showWorkoutNotification,
@@ -43,6 +62,11 @@ export interface WorkoutExerciseEntry {
 
 interface ActiveWorkout {
   id: string;
+  /**
+   * Server row id for this session (UUID), fixed when the session starts:
+   * saving the same session twice can never create two workouts.
+   */
+  clientId?: string;
   duration: number;
   volume: number;
   sets: number;
@@ -101,6 +125,11 @@ interface ActiveWorkoutContextType {
   pauseWorkout: () => void;
   resumeWorkout: () => void;
   togglePause: () => void;
+  /**
+   * Store the finished free workout in the outbox (sent when online).
+   * Rejects if it could not be stored; the session is then left untouched.
+   * Does not end the session: call discardWorkout() after the summary.
+   */
   saveWorkout: (name?: string) => Promise<void>;
   addExerciseToWorkout: (exercise: any) => void;
   removeExerciseFromWorkout: (exerciseEntryId: string) => void;
@@ -163,7 +192,8 @@ interface ActiveWorkoutProviderProps {
 export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
   children,
 }) => {
-  const { userProfile } = useAuth();
+  const { user, userProfile } = useAuth();
+  const userId = user?.id;
   const { refreshToday: refreshHealthToday } = useHealth();
   const [activeWorkout, setActiveWorkout] = useState<ActiveWorkout | null>(
     null,
@@ -174,27 +204,151 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
     null,
   );
   const [restTimerMinimized, setRestTimerMinimized] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef<number>(0);
+  const timingRef = useRef<WorkoutTiming>(NEW_TIMING);
+  const hasWorkout = activeWorkout !== null;
 
-  // ── Timer logic ──────────────────────────────────────────────────────
+  // ── Timer (wall clock) ───────────────────────────────────────────────
+  // Duration is derived from timestamps, not counted per tick, so it stays
+  // right while the app is in background or after it was killed. The
+  // interval only refreshes the displayed value.
   useEffect(() => {
-    if (activeWorkout && !isPaused) {
-      timerRef.current = setInterval(() => {
-        setActiveWorkout((prev) => {
-          if (!prev) return prev;
-          return { ...prev, duration: prev.duration + 1 };
-        });
-      }, 1000);
+    if (!hasWorkout) return;
+    if (isPaused) {
+      timingRef.current = pauseTiming(timingRef.current);
+      return;
+    }
+    timingRef.current = resumeTiming(timingRef.current);
+    const id = setInterval(() => {
+      setActiveWorkout((prev) => {
+        if (!prev) return prev;
+        const duration = elapsedSeconds(timingRef.current);
+        return duration === prev.duration ? prev : { ...prev, duration };
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [hasWorkout, isPaused]);
+
+  // ── Keep the session on the phone (survives the app being killed) ────
+  const restoredForRef = useRef<string | null>(null);
+  const lastSavedRef = useRef("");
+  const pendingSaveRef = useRef<{
+    signature: string;
+    data: Omit<StoredActiveWorkout<ActiveWorkout, GuidedPlayerState>, "version" | "savedAt">;
+  } | null>(null);
+
+  useEffect(() => {
+    // Wait for the restore below, or we would erase the saved session
+    if (!userId || restoredForRef.current !== userId) return;
+
+    if (!activeWorkout) {
+      pendingSaveRef.current = null;
+      if (lastSavedRef.current) {
+        lastSavedRef.current = "";
+        void clearActiveWorkout(userId);
+      }
+      return;
     }
 
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
+    const data = {
+      // duration is derived from timing; leaving it out avoids a write per tick
+      activeWorkout: { ...activeWorkout, duration: 0 },
+      guidedPlayer,
+      isPaused,
+      timing: timingRef.current,
+      startTime: startTimeRef.current,
     };
-  }, [activeWorkout !== null, isPaused]);
+    const signature = JSON.stringify(data);
+    if (signature === lastSavedRef.current) return;
+    pendingSaveRef.current = { signature, data };
+
+    const timer = setTimeout(() => {
+      lastSavedRef.current = signature;
+      pendingSaveRef.current = null;
+      void saveActiveWorkout(userId, data);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [userId, activeWorkout, guidedPlayer, isPaused]);
+
+  // Going to background may be the last chance before the OS kills the app
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      const pending = pendingSaveRef.current;
+      if (state === "active" || !pending || !userId) return;
+      lastSavedRef.current = pending.signature;
+      pendingSaveRef.current = null;
+      void saveActiveWorkout(userId, pending.data);
+    });
+    return () => sub.remove();
+  }, [userId]);
+
+  // Reopen a session that was in progress when the app was killed
+  const activeWorkoutRef = useRef<ActiveWorkout | null>(null);
+  useEffect(() => {
+    activeWorkoutRef.current = activeWorkout;
+  }, [activeWorkout]);
+
+  useEffect(() => {
+    if (!userId) {
+      restoredForRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    loadActiveWorkout<ActiveWorkout, GuidedPlayerState>(userId).then((stored) => {
+      if (cancelled) return;
+      restoredForRef.current = userId;
+      // Nothing saved, or the user already started something new
+      if (!stored || activeWorkoutRef.current) return;
+
+      // frozen: the session was left open for a very long time, so stop the
+      // clock where it was last touched instead of counting those hours
+      const resume = (frozen: boolean) => {
+        const timing = frozen
+          ? pauseTiming(stored.timing, stored.savedAt)
+          : stored.timing;
+        timingRef.current = timing;
+        startTimeRef.current = stored.startTime;
+        // A rest that ended while the app was closed must not ring now
+        const player = stored.guidedPlayer;
+        const restIsOver = !!player?.restEndsAt && player.restEndsAt <= Date.now();
+        setGuidedPlayer(
+          player && restIsOver
+            ? { ...player, restEndsAt: undefined, restExerciseId: undefined }
+            : player,
+        );
+        setIsPaused(frozen || stored.isPaused);
+        setIsExpanded(false);
+        setActiveWorkout({
+          ...stored.activeWorkout,
+          duration: elapsedSeconds(timing),
+        });
+      };
+
+      if (Date.now() - stored.savedAt > STALE_SESSION_MS) {
+        // i18n.t at call time, never useTranslation() here: this provider
+        // renders before translations are loaded (see I18nContext). This can
+        // also run before they are ready, so wait for them.
+        const ask = () => {
+          const tr = (key: string) => i18n.t(key);
+          Alert.alert(tr("workout.resumeTitle"), tr("workout.resumeMessage"), [
+            {
+              text: tr("workout.resumeDiscard"),
+              style: "destructive",
+              onPress: () => void clearActiveWorkout(userId),
+            },
+            { text: tr("workout.resumeContinue"), onPress: () => resume(true) },
+          ]);
+        };
+        if (i18n.isInitialized) ask();
+        else i18n.on("initialized", ask);
+      } else {
+        resume(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   // ── Persistent workout notification ────────────────────────────────
   useEffect(() => {
@@ -231,8 +385,10 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
   const startWorkout = useCallback((workout: ActiveWorkout) => {
     const workoutWithExercises = {
       ...workout,
+      clientId: workout.clientId ?? Crypto.randomUUID(),
       exercises: workout.exercises || [],
     };
+    timingRef.current = NEW_TIMING; // paused until user presses play
     setActiveWorkout(workoutWithExercises);
     setIsExpanded(true);
     setIsPaused(true); // paused until user presses play
@@ -247,6 +403,7 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
   }, []);
 
   const discardWorkout = useCallback(() => {
+    timingRef.current = NEW_TIMING;
     setActiveWorkout(null);
     setIsExpanded(false);
     setIsPaused(false);
@@ -256,7 +413,29 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
   const resumeWorkout = useCallback(() => setIsPaused(false), []);
   const togglePause = useCallback(() => setIsPaused((p) => !p), []);
 
-  // ── Save workout to server ───────────────────────────────────────────
+  // ── Save workout (outbox: on disk first, sent when online) ───────────
+  const enqueueWorkout = useCallback(
+    async (payload: Record<string, unknown>) => {
+      if (!userId) throw new Error("Not signed in");
+      await outbox.enqueue(userId, {
+        id: payload.id as string,
+        type: "workout.create",
+        payload,
+      });
+      kickSync();
+    },
+    [userId],
+  );
+
+  // Health / today's totals follow once a workout reaches the server
+  useEffect(
+    () =>
+      onItemSynced((item) => {
+        if (item.type === "workout.create") void refreshHealthToday();
+      }),
+    [refreshHealthToday],
+  );
+
   const saveWorkout = useCallback(async (name?: string) => {
     if (!activeWorkout) return;
 
@@ -271,7 +450,6 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
       0,
     );
 
-    const today = new Date().toISOString().split("T")[0];
     const calories = estimateCaloriesBurned({
       workoutType: "strength",
       durationSeconds: activeWorkout.duration,
@@ -283,41 +461,34 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
       0,
     );
 
-    try {
-      await api.addWorkout({
-        name: name || "Workout",
-        workout_type: "strength",
-        date: today,
-        start_time: new Date(startTimeRef.current).toISOString(),
-        end_time: new Date().toISOString(),
-        duration_minutes: Math.round(activeWorkout.duration / 60),
-        calories_burned: calories,
-        source: "manual",
-        total_volume_kg: Number(totalVolume.toFixed(2)),
-        total_sets: totalSets,
-        completed_sets: completedSets,
-        exercise_count: activeWorkout.exercises.length,
-        exercises: activeWorkout.exercises.map((ex) => ({
-          name: ex.name,
-          exercise_id: ex.exerciseId ?? null,
-          gif_url: (ex as any).gifUrl ?? null,
-          sets: ex.sets.map((s) => ({
-            kg: s.kg,
-            reps: s.reps,
-            completed: s.isCompleted,
-          })),
+    const end = new Date();
+    await enqueueWorkout({
+      id: activeWorkout.clientId ?? Crypto.randomUUID(),
+      name: name || "Workout",
+      workout_type: "strength",
+      date: toLocalDateKey(end),
+      start_time: new Date(end.getTime() - activeWorkout.duration * 1000).toISOString(),
+      end_time: end.toISOString(),
+      duration_minutes: Math.round(activeWorkout.duration / 60),
+      calories_burned: calories,
+      source: "manual",
+      total_volume_kg: Number(totalVolume.toFixed(2)),
+      total_sets: totalSets,
+      completed_sets: completedSets,
+      exercise_count: activeWorkout.exercises.length,
+      exercises: activeWorkout.exercises.map((ex) => ({
+        name: ex.name,
+        exercise_id: ex.exerciseId ?? null,
+        gif_url: (ex as any).gifUrl ?? null,
+        sets: ex.sets.map((s) => ({
+          kg: s.kg,
+          reps: s.reps,
+          completed: s.isCompleted,
         })),
-        notes: `Volume: ${Math.round(totalVolume)}kg | Sets: ${completedSets}`,
-      });
-      void refreshHealthToday();
-    } catch (error) {
-      console.warn("[ActiveWorkout] Save to server failed:", error);
-    }
-
-    setActiveWorkout(null);
-    setIsExpanded(false);
-    setIsPaused(false);
-  }, [activeWorkout, userProfile, refreshHealthToday]);
+      })),
+      notes: `Volume: ${Math.round(totalVolume)}kg | Sets: ${completedSets}`,
+    });
+  }, [activeWorkout, userProfile, enqueueWorkout]);
 
   // ── Exercise/set management ──────────────────────────────────────────
   const addExerciseToWorkout = useCallback((exercise: any) => {
@@ -548,9 +719,12 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
         routineName: routine.name,
         exercises: buildPlayerExercises(routine),
       });
+      // Starting it now: make sure its GIFs are on the phone, on any connection
+      void prefetchExerciseGifs(routineGifUrls(routine.exercises));
       const workoutId = `workout-${Date.now()}`;
       setActiveWorkout({
         id: workoutId,
+        clientId: Crypto.randomUUID(),
         duration: 0,
         volume: 0,
         sets: 0,
@@ -559,6 +733,7 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
       setIsExpanded(false);
       setIsPaused(false);
       startTimeRef.current = Date.now();
+      timingRef.current = resumeTiming(NEW_TIMING); // guided player runs at once
     },
     [buildPlayerExercises],
   );
@@ -776,7 +951,7 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
           (sum, s) => sum + (s.isWarmup ? 0 : s.kg * s.reps),
           0,
         );
-        const today = new Date().toISOString().split("T")[0];
+        const end = new Date();
         const calories = estimateCaloriesBurned({
           workoutType: "routine",
           durationSeconds: activeWorkout.duration,
@@ -787,48 +962,40 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
           0,
         );
 
-        try {
-          await api.addWorkout({
-            name: player.routineName,
-            workout_type: "strength",
-            date: today,
-            start_time: new Date(startTimeRef.current).toISOString(),
-            end_time: new Date().toISOString(),
-            duration_minutes: Math.round(activeWorkout.duration / 60),
-            calories_burned: calories,
-            source: "routine",
-            routine_id: player.routineId,
-            total_volume_kg: Number(totalVolume.toFixed(2)),
-            total_sets: totalSets,
-            completed_sets: completedFlat.length,
-            exercise_count: player.exercises.length,
-            exercises: player.exercises.map((ex) => ({
-              name: ex.name,
-              exercise_id: ex.id ?? null,
-              gif_url: ex.gifUrl ?? null,
-              notes: ex.notes || undefined,
-              rest_seconds: ex.restSeconds,
-              sets: ex.sets
-                .filter((s) => s.isCompleted)
-                .map((s) => ({
-                  kg: s.kg,
-                  reps: s.reps,
-                  completed: true,
-                  is_warmup: s.isWarmup,
-                })),
-            })),
-            notes: `Routine: ${player.routineName} | Volume: ${Math.round(totalVolume)}kg | Sets: ${completedFlat.length}`,
-          });
-        } catch (error) {
-          console.warn("[ActiveWorkout] Guided save failed:", error);
-        }
-
-        try {
-          await api.incrementRoutineCompleted(player.routineId);
-        } catch (error) {
-          console.warn("[ActiveWorkout] Routine completion increment failed:", error);
-        }
-        void refreshHealthToday();
+        // Throws if it cannot be stored: the session stays open, nothing lost.
+        // The server counts the routine as completed with this workout.
+        await enqueueWorkout({
+          id: activeWorkout.clientId ?? Crypto.randomUUID(),
+          name: player.routineName,
+          workout_type: "strength",
+          date: toLocalDateKey(end),
+          start_time: new Date(startTimeRef.current).toISOString(),
+          end_time: end.toISOString(),
+          duration_minutes: Math.round(activeWorkout.duration / 60),
+          calories_burned: calories,
+          source: "routine",
+          routine_id: player.routineId,
+          total_volume_kg: Number(totalVolume.toFixed(2)),
+          total_sets: totalSets,
+          completed_sets: completedFlat.length,
+          exercise_count: player.exercises.length,
+          exercises: player.exercises.map((ex) => ({
+            name: ex.name,
+            exercise_id: ex.id ?? null,
+            gif_url: ex.gifUrl ?? null,
+            notes: ex.notes || undefined,
+            rest_seconds: ex.restSeconds,
+            sets: ex.sets
+              .filter((s) => s.isCompleted)
+              .map((s) => ({
+                kg: s.kg,
+                reps: s.reps,
+                completed: true,
+                is_warmup: s.isWarmup,
+              })),
+          })),
+          notes: `Routine: ${player.routineName} | Volume: ${Math.round(totalVolume)}kg | Sets: ${completedFlat.length}`,
+        });
       }
 
       setGuidedPlayer(null);
@@ -836,7 +1003,7 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
       setIsExpanded(false);
       setIsPaused(false);
     },
-    [guidedPlayer, activeWorkout, userProfile, refreshHealthToday],
+    [guidedPlayer, activeWorkout, userProfile, enqueueWorkout],
   );
 
   return (

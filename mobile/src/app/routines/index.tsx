@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useFocusEffect, useRouter } from "expo-router";
-import React, { useCallback, useMemo, useState } from "react";
+import { useRouter } from "expo-router";
+import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Dimensions,
@@ -18,8 +18,9 @@ import { FONTS } from "../../constants/fonts";
 import { Theme } from "../../constants/themes";
 import { useTheme } from "../../contexts/ThemeContext";
 import { Routine } from "../../data/mockData";
-import { api } from "../../services/api";
-import { ApiRoutine, mapRoutine } from "../../utils/routineMapper";
+import { useMyRoutines } from "../../hooks/queries/routines";
+import { useRefetchOnFocus } from "../../hooks/useRefetchOnFocus";
+import { mapRoutine } from "../../utils/routineMapper";
 import {
   translateRoutineName,
   translateExerciseTerm,
@@ -63,24 +64,14 @@ export default function AllRoutines() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  const [routines, setRoutines] = useState<Routine[]>([]);
+  const routinesQuery = useMyRoutines();
+  const routines = useMemo(
+    () => (routinesQuery.data ?? []).map(mapRoutine),
+    [routinesQuery.data],
+  );
+  useRefetchOnFocus(routinesQuery.refetch);
   const [search, setSearch] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-
-  const loadData = useCallback(async () => {
-    try {
-      const res = (await api.getRoutines()) as ApiRoutine[];
-      setRoutines((res ?? []).map(mapRoutine));
-    } catch (error) {
-      console.warn("[Routines] load failed:", error);
-    }
-  }, []);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadData();
-    }, [loadData]),
-  );
 
   const totalCompleted = useMemo(
     () => routines.reduce((s, r) => s + (r.timesCompleted || 0), 0),

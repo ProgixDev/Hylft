@@ -1,9 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useFocusEffect, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Alert,
   Dimensions,
   Image,
   Platform,
@@ -35,9 +37,12 @@ import {
   Routine,
   Workout as WorkoutData,
 } from "../../data/mockData";
+import { routineKeys, useMyRoutines } from "../../hooks/queries/routines";
 import { useGenderedImages } from "../../hooks/useGenderedImages";
+import { useRefetchOnFocus } from "../../hooks/useRefetchOnFocus";
 import { api } from "../../services/api";
-import { ApiRoutine, mapRoutine } from "../../utils/routineMapper";
+import { NetworkError } from "../../services/network";
+import { mapRoutine } from "../../utils/routineMapper";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const ROUTINE_CARD_W = SCREEN_WIDTH * 0.65;
@@ -68,8 +73,15 @@ export default function Workout() {
   const routineImages = genderedImages.routine;
 
   const [workouts, setWorkouts] = useState<WorkoutData[]>([]);
-  const [routines, setRoutines] = useState<Routine[]>([]);
-  const [routinesLoading, setRoutinesLoading] = useState(true);
+  // Kept on the phone: the list (and starting a routine) works offline
+  const queryClient = useQueryClient();
+  const routinesQuery = useMyRoutines();
+  const routines = useMemo(
+    () => (routinesQuery.data ?? []).map(mapRoutine),
+    [routinesQuery.data],
+  );
+  const routinesLoading = routinesQuery.isPending;
+  useRefetchOnFocus(routinesQuery.refetch);
   const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [selectedRoutine, setSelectedRoutine] = useState<Routine | null>(null);
 
@@ -95,27 +107,13 @@ export default function Workout() {
   const { initCreation, initEditing } = useCreateRoutine();
   const scrollRef = useRef<ScrollView | null>(null);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(() => {
     setWorkouts(getWorkoutsByUserId("1"));
-    setRoutinesLoading(true);
-    try {
-      const res = (await api.getRoutines()) as ApiRoutine[];
-      setRoutines((res ?? []).map(mapRoutine));
-    } catch (error) {
-      console.warn("[Workout] load routines failed:", error);
-    } finally {
-      setRoutinesLoading(false);
-    }
   }, []);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
-  useFocusEffect(
-    useCallback(() => {
-      loadData();
-    }, [loadData]),
-  );
 
   useEffect(() => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -509,9 +507,17 @@ export default function Workout() {
           try {
             await api.deleteRoutine(routine.id);
             setSelectedRoutine(null);
-            setRoutines((prev) => prev.filter((r) => r.id !== routine.id));
+            await queryClient.invalidateQueries({ queryKey: routineKeys.all });
           } catch (err) {
             console.warn("[Workout] delete routine failed:", err);
+            Alert.alert(
+              t("offline.actionFailedTitle"),
+              t(
+                err instanceof NetworkError
+                  ? "offline.needsConnection"
+                  : "offline.actionFailedMessage",
+              ),
+            );
           }
         }}
       />

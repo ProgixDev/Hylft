@@ -25,6 +25,11 @@ export class ExercisesController {
     return this.exercises.featured();
   }
 
+  @Get('catalog')
+  catalog() {
+    return this.exercises.catalog();
+  }
+
   @Get('body-parts')
   bodyParts() {
     return this.exercises.bodyParts();

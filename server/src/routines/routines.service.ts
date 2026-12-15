@@ -109,14 +109,23 @@ export class RoutinesService {
     return data;
   }
 
-  async updateRoutine(userId: string, routineId: string, dto: UpdateRoutineDto) {
-    const updateData: Record<string, any> = { updated_at: new Date().toISOString() };
+  async updateRoutine(
+    userId: string,
+    routineId: string,
+    dto: UpdateRoutineDto,
+  ) {
+    const updateData: Record<string, any> = {
+      updated_at: new Date().toISOString(),
+    };
     if (dto.name !== undefined) updateData.name = dto.name;
     if (dto.description !== undefined) updateData.description = dto.description;
-    if (dto.targetMuscles !== undefined) updateData.target_muscles = dto.targetMuscles;
+    if (dto.targetMuscles !== undefined)
+      updateData.target_muscles = dto.targetMuscles;
     if (dto.exercises !== undefined) updateData.exercises = dto.exercises;
-    if (dto.estimatedDuration !== undefined) updateData.estimated_duration = dto.estimatedDuration;
-    if (dto.wallpaperUrl !== undefined) updateData.wallpaper_url = dto.wallpaperUrl;
+    if (dto.estimatedDuration !== undefined)
+      updateData.estimated_duration = dto.estimatedDuration;
+    if (dto.wallpaperUrl !== undefined)
+      updateData.wallpaper_url = dto.wallpaperUrl;
 
     const { data, error } = await this.supabase
       .from('routines')
@@ -126,7 +135,8 @@ export class RoutinesService {
       .select()
       .single();
 
-    if (error?.code === 'PGRST116') throw new NotFoundException('Routine not found');
+    if (error?.code === 'PGRST116')
+      throw new NotFoundException('Routine not found');
     if (error) throw error;
     return data;
   }
@@ -144,7 +154,11 @@ export class RoutinesService {
 
   async signCoverUpload(userId: string, ext?: string) {
     const finalExt = (ext ?? 'jpg').toLowerCase();
-    if (!ALLOWED_COVER_EXTS.includes(finalExt as (typeof ALLOWED_COVER_EXTS)[number])) {
+    if (
+      !ALLOWED_COVER_EXTS.includes(
+        finalExt as (typeof ALLOWED_COVER_EXTS)[number],
+      )
+    ) {
       throw new BadRequestException('Unsupported image extension');
     }
     const storage_path = `user/${userId}/${Date.now()}-${randomUUID()}.${finalExt}`;
@@ -162,33 +176,19 @@ export class RoutinesService {
     };
   }
 
+  /**
+   * Kept for app versions that call POST /routines/:id/completed after saving
+   * a workout. One atomic update (no read-then-write race); newer versions
+   * count the routine inside log_workout instead.
+   */
   async incrementCompleted(userId: string, routineId: string) {
-    const routine = await this.getRoutine(userId, routineId);
-    const newCount = ((routine as any)?.times_completed ?? 0) + 1;
-
-    const payload = {
-      times_completed: newCount,
-      last_used: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-
-    const { data, error } = (routine as any)?.is_admin_routine
-      ? await this.supabase
-          .from('routines')
-          .update(payload)
-          .eq('id', routineId)
-          .eq('is_admin_routine', true)
-          .select()
-          .single()
-      : await this.supabase
-          .from('routines')
-          .update(payload)
-          .eq('id', routineId)
-          .eq('user_id', userId)
-          .select()
-          .single();
+    const { data, error } = await this.supabase.rpc(
+      'increment_routine_completed',
+      { p_user_id: userId, p_routine_id: routineId },
+    );
 
     if (error) throw error;
+    if (!data?.id) throw new NotFoundException('Routine not found');
     return data;
   }
 }

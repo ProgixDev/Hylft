@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Image } from "expo-image";
+import ExerciseGif from "../../components/ui/ExerciseGif";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -115,7 +115,17 @@ export default function ExercisePicker() {
         const filtered = [...featured, ...result.exercises].filter(
           (e) => !!e.gifUrl,
         );
-        setExercises((prev) => (reset ? filtered : [...prev, ...filtered]));
+        // Never show the same exercise twice. It can happen when the network
+        // drops between two pages: the next page then comes from the copy on
+        // the phone, which is not sorted exactly like the server.
+        setExercises((prev) => {
+          const base = reset ? [] : prev;
+          const seen = new Set(base.map((e) => e.id));
+          return [
+            ...base,
+            ...filtered.filter((e) => !seen.has(e.id) && !!seen.add(e.id)),
+          ];
+        });
         setHasMore(result.hasMore);
         setCursor(result.nextCursor);
       } catch {
@@ -226,25 +236,21 @@ export default function ExercisePicker() {
           activeOpacity={0.85}
         >
           <View style={styles.exerciseThumbnailContainer}>
-            {item.gifUrl ? (
-              <Image
-                source={{
-                  uri: item.gifUrl,
-                  headers: { "User-Agent": "Mozilla/5.0" },
-                }}
-                style={styles.exerciseThumbnail}
-                contentFit="cover"
-                transition={200}
-              />
-            ) : (
-              <View style={styles.exerciseThumbnailPlaceholder}>
-                <Ionicons
-                  name="barbell-outline"
-                  size={22}
-                  color={theme.foreground.gray}
-                />
-              </View>
-            )}
+            <ExerciseGif
+              uri={item.gifUrl}
+              style={styles.exerciseThumbnail}
+              contentFit="cover"
+              transition={200}
+              fallback={
+                <View style={styles.exerciseThumbnailPlaceholder}>
+                  <Ionicons
+                    name="barbell-outline"
+                    size={22}
+                    color={theme.foreground.gray}
+                  />
+                </View>
+              }
+            />
           </View>
 
           <View style={styles.exerciseInfo}>
@@ -324,25 +330,21 @@ export default function ExercisePicker() {
           activeOpacity={0.85}
         >
           <View style={styles.gridThumbWrap}>
-            {item.gifUrl ? (
-              <Image
-                source={{
-                  uri: item.gifUrl,
-                  headers: { "User-Agent": "Mozilla/5.0" },
-                }}
-                style={styles.gridThumb}
-                contentFit="cover"
-                transition={200}
-              />
-            ) : (
-              <View style={styles.gridThumbPlaceholder}>
-                <Ionicons
-                  name="barbell-outline"
-                  size={32}
-                  color={theme.foreground.gray}
-                />
-              </View>
-            )}
+            <ExerciseGif
+              uri={item.gifUrl}
+              style={styles.gridThumb}
+              contentFit="cover"
+              transition={200}
+              fallback={
+                <View style={styles.gridThumbPlaceholder}>
+                  <Ionicons
+                    name="barbell-outline"
+                    size={32}
+                    color={theme.foreground.gray}
+                  />
+                </View>
+              }
+            />
 
             {/* info button */}
             <TouchableOpacity

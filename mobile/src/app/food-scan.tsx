@@ -24,6 +24,7 @@ import {
   type FoodItem,
   type UserFoodRow,
 } from "../services/nutritionApi";
+import { toLocalDateKey } from "../utils/dateFormatter";
 
 const VALID_MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
 type MealType = (typeof VALID_MEAL_TYPES)[number];
@@ -46,7 +47,7 @@ export default function FoodScanScreen() {
 
   const targetDate = (() => {
     const raw = Array.isArray(params.date) ? params.date[0] : params.date;
-    return raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : new Date().toISOString().split("T")[0];
+    return raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : toLocalDateKey();
   })();
 
   const mealLabels: Record<MealType, string> = isFr

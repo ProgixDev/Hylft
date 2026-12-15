@@ -123,7 +123,8 @@
       "expo-sharing",
       "expo-splash-screen",
       "expo-web-browser",
-      "./plugins/withSceneDelegate"
+      "./plugins/withSceneDelegate",
+      "./plugins/withAsyncStorageSize"
     ],
     "extra": {
       "router": {

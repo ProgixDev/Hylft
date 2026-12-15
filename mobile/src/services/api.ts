@@ -1,4 +1,15 @@
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { Platform } from "react-native";
+import {
+  AuthMissingError,
+  getNetworkStatus,
+  HttpError,
+  isDeviceDisconnected,
+  NetworkError,
+  reportOffline,
+  reportOnline,
+} from "./network";
+import { withOfflineCopy } from "./offlineCopy";
 import { supabase } from "./supabase";
 import { getFoodByCodeOFF, searchFoodsOFF } from "./openFoodFactsApi";
 
@@ -19,33 +30,148 @@ const API_BASE =
       ? DEFAULT_DEV_BASE
       : DEFAULT_PROD_BASE;
 
-async function authFetch(path: string, options: RequestInit = {}) {
+// Reads fail fast so screens fall back to cached data; writes allow for a
+// Render cold start (~50 s worst case is retried by the outbox anyway).
+const READ_TIMEOUT_MS = 15_000;
+const WRITE_TIMEOUT_MS = 30_000;
+// Already known offline: a read gives up quickly so the screen can show the
+// copy on the phone. The reachability probe brings the app back online.
+const READ_TIMEOUT_OFFLINE_MS = 4_000;
+
+// With an expired token and no network, supabase retries the refresh for up
+// to 30 s inside getSession(). Don't make every request wait for that.
+const SESSION_TIMEOUT_MS = 8_000;
+const SESSION_TIMEOUT_OFFLINE_MS = 2_000;
+const PROBE_TIMEOUT_MS = 5_000;
+
+type AuthFetchOptions = RequestInit & { timeoutMs?: number };
+
+/** Cheap unauthenticated check that the API answers (used while offline). */
+export async function pingServer(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE}/healthz`, { signal: controller.signal });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getAccessToken(): Promise<string> {
+  // Airplane mode / no network at all: fail at once instead of waiting
+  if (isDeviceDisconnected()) throw new NetworkError("No connection");
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const result = await Promise.race([
+    supabase.auth.getSession(),
+    new Promise<null>((resolve) => {
+      timer = setTimeout(
+        () => resolve(null),
+        getNetworkStatus() === "offline" ? SESSION_TIMEOUT_OFFLINE_MS : SESSION_TIMEOUT_MS,
+      );
+    }),
+  ]);
+  clearTimeout(timer);
+  if (!result) {
+    reportOffline();
+    throw new NetworkError("Session refresh timed out");
+  }
+
   const {
     data: { session },
-  } = await supabase.auth.getSession();
-  if (!session) throw new Error("Not authenticated");
+    error,
+  } = result;
+  // Expired token + no network: refreshing failed for network reasons
+  if (error && isAuthRetryableFetchError(error)) {
+    reportOffline();
+    throw new NetworkError(error.message);
+  }
+  if (!session) throw new AuthMissingError();
+  return session.access_token;
+}
 
-  const headers = new Headers(options.headers);
-  headers.set("Authorization", `Bearer ${session.access_token}`);
-  if (options.body) {
+async function send(path: string, options: AuthFetchOptions, token: string) {
+  const { timeoutMs, ...init } = options;
+  const isWrite = !!init.method && init.method !== "GET";
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(),
+    timeoutMs ??
+      (isWrite
+        ? WRITE_TIMEOUT_MS
+        : getNetworkStatus() === "offline"
+          ? READ_TIMEOUT_OFFLINE_MS
+          : READ_TIMEOUT_MS),
+  );
+
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  if (init.body) {
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  try {
+    return await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    // fetch only rejects on network failure or our timeout abort
+    reportOffline();
+    throw new NetworkError(err instanceof Error ? err.message : String(err));
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
+async function authFetch(path: string, options: AuthFetchOptions = {}) {
+  let res = await send(path, options, await getAccessToken());
+
+  // Token expired between getSession and the request: refresh once and retry
+  if (res.status === 401) {
+    const { data, error } = await supabase.auth.refreshSession();
+    if (error && isAuthRetryableFetchError(error)) {
+      reportOffline();
+      throw new NetworkError(error.message);
+    }
+    if (data.session) {
+      res = await send(path, options, data.session.access_token);
+    }
+  }
+
+  reportOnline();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.message || `API error ${res.status}`);
+    throw new HttpError(res.status, body.message || `API error ${res.status}`);
   }
   return res.json();
 }
 
+/**
+ * A read whose last answer is kept on the phone and used when the server
+ * cannot be reached (see offlineCopy.ts). Only for the signed-in user's own
+ * read-only data: history, profile, stats, today's health and nutrition.
+ */
+const cachedGet = (path: string) => withOfflineCopy(path, () => authFetch(path));
+
+/** Request path of a day's nutrition summary; also the name of its copy. */
+export const nutritionSummaryPath = (date: string) => `/nutrition/summary?date=${date}`;
+export const PROFILE_PATH = "/users/me";
+
+/** Request path of a history page; also the name of its copy on the phone. */
+export function workoutsHistoryPath(limit = 20, before?: string | null) {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  if (before) qs.set("before", before);
+  return `/health/workouts/history?${qs.toString()}`;
+}
+
 export const api = {
   // ── Users ────────────────────────────────────────────────
-  getProfile: () => authFetch("/users/me"),
+  getProfile: () => cachedGet(PROFILE_PATH),
   createProfile: (data: Record<string, unknown>) =>
     authFetch("/users/me", { method: "POST", body: JSON.stringify(data) }),
   updateProfile: (data: Record<string, unknown>) =>
@@ -56,12 +182,12 @@ export const api = {
       body: JSON.stringify(data),
     }),
   getPublicProfile: (userId: string) => authFetch(`/users/${userId}`),
-  getUserStats: (userId: string) => authFetch(`/users/${userId}/stats`),
+  getUserStats: (userId: string) => cachedGet(`/users/${userId}/stats`),
   getDailyProgress: (period?: string) => {
     const qs = period ? `?period=${period}` : "";
-    return authFetch(`/users/me/daily-progress${qs}`);
+    return cachedGet(`/users/me/daily-progress${qs}`);
   },
-  getProgressionScore: () => authFetch("/users/me/progression-score"),
+  getProgressionScore: () => cachedGet("/users/me/progression-score"),
   searchUsers: (q: string, limit = 20) => {
     const qs = new URLSearchParams({ q, limit: String(limit) });
     return authFetch(`/users/search?${qs.toString()}`);
@@ -100,13 +226,13 @@ export const api = {
       body: JSON.stringify(data),
     }),
   getMeals: (date: string) =>
-    authFetch(`/nutrition/meals?date=${date}`),
+    cachedGet(`/nutrition/meals?date=${date}`),
   addMeal: (data: Record<string, unknown>) =>
     authFetch("/nutrition/meals", { method: "POST", body: JSON.stringify(data) }),
   deleteMeal: (id: string) =>
     authFetch(`/nutrition/meals/${id}`, { method: "DELETE" }),
   getAlimentationDaily: (date: string) =>
-    authFetch(`/nutrition/daily?date=${date}`),
+    cachedGet(`/nutrition/daily?date=${date}`),
   upsertAlimentationDaily: (data: {
     date: string;
     water_ml?: number;
@@ -115,10 +241,10 @@ export const api = {
   }) =>
     authFetch("/nutrition/daily", { method: "PUT", body: JSON.stringify(data) }),
   getDailySummary: (date: string) =>
-    authFetch(`/nutrition/summary?date=${date}`),
+    cachedGet(nutritionSummaryPath(date)),
   getAlimentationHistory: (start: string, end: string) =>
-    authFetch(`/nutrition/history?start=${start}&end=${end}`),
-  getNutritionGoals: () => authFetch("/nutrition/goals"),
+    cachedGet(`/nutrition/history?start=${start}&end=${end}`),
+  getNutritionGoals: () => cachedGet("/nutrition/goals"),
   updateNutritionGoals: (data: Record<string, unknown>) =>
     authFetch("/nutrition/goals", { method: "PATCH", body: JSON.stringify(data) }),
 
@@ -128,7 +254,7 @@ export const api = {
     if (opts.q) qs.set("q", opts.q);
     if (opts.barcode) qs.set("barcode", opts.barcode);
     const suffix = qs.toString() ? `?${qs}` : "";
-    return authFetch(`/nutrition/user-foods${suffix}`);
+    return cachedGet(`/nutrition/user-foods${suffix}`);
   },
   createUserFood: (data: {
     name: string;
@@ -289,21 +415,21 @@ export const api = {
 
   // ── Health ───────────────────────────────────────────────
   getHealthSnapshot: (date: string) =>
-    authFetch(`/health/snapshots?date=${date}`),
+    cachedGet(`/health/snapshots?date=${date}`),
   getHealthSnapshotsRange: (start: string, end: string) =>
-    authFetch(`/health/snapshots/range?start=${start}&end=${end}`),
+    cachedGet(`/health/snapshots/range?start=${start}&end=${end}`),
   upsertHealthSnapshot: (data: Record<string, unknown>) =>
     authFetch("/health/snapshots", { method: "POST", body: JSON.stringify(data) }),
   getWorkouts: (date: string) =>
-    authFetch(`/health/workouts?date=${date}`),
+    cachedGet(`/health/workouts?date=${date}`),
   getWorkoutsRange: (start: string, end: string) =>
-    authFetch(`/health/workouts/range?start=${start}&end=${end}`),
+    cachedGet(`/health/workouts/range?start=${start}&end=${end}`),
   getWorkoutsHistory: (limit = 20, before?: string | null) => {
-    const qs = new URLSearchParams({ limit: String(limit) });
-    if (before) qs.set("before", before);
-    return authFetch(`/health/workouts/history?${qs.toString()}`);
+    const path = workoutsHistoryPath(limit, before);
+    // Only the first page is kept on the phone (older pages stay online-only)
+    return before ? authFetch(path) : cachedGet(path);
   },
-  getWorkoutDetail: (id: string) => authFetch(`/health/workouts/${id}`),
+  getWorkoutDetail: (id: string) => cachedGet(`/health/workouts/${id}`),
   getExercisePRs: (exerciseNames: string[]): Promise<Record<string, { bestWeight: number; bestReps: number }>> =>
     authFetch(`/health/workouts/prs?exercises=${encodeURIComponent(exerciseNames.join(","))}`),
   addWorkout: (data: Record<string, unknown>) =>
@@ -354,7 +480,7 @@ export const api = {
     if (params.end) qs.set("end", params.end);
     if (params.limit) qs.set("limit", String(params.limit));
     const s = qs.toString();
-    return authFetch(`/weight${s ? `?${s}` : ""}`);
+    return cachedGet(`/weight${s ? `?${s}` : ""}`);
   },
   upsertWeightEntry: (data: {
     entry_date: string;
@@ -378,10 +504,10 @@ export const api = {
     if (params.end) qs.set("end", params.end);
     if (params.limit) qs.set("limit", String(params.limit));
     const s = qs.toString();
-    return authFetch(`/body-measurements${s ? `?${s}` : ""}`);
+    return cachedGet(`/body-measurements${s ? `?${s}` : ""}`);
   },
   getLatestBodyMeasurements: () =>
-    authFetch("/body-measurements/latest"),
+    cachedGet("/body-measurements/latest"),
   upsertBodyMeasurement: (data: {
     metric: string;
     value: number;
@@ -438,6 +564,8 @@ export const api = {
     return authFetch(`/exercises${s ? `?${s}` : ""}`);
   },
   listFeaturedExercises: () => authFetch("/exercises/featured"),
+  // Whole catalog without instructions, for the offline copy (one request)
+  getExerciseCatalog: () => authFetch("/exercises/catalog", { timeoutMs: 30_000 }),
   getExerciseBodyParts: () => authFetch("/exercises/body-parts"),
   getExerciseEquipments: () => authFetch("/exercises/equipments"),
   getExerciseById: (id: string) => authFetch(`/exercises/${id}`),

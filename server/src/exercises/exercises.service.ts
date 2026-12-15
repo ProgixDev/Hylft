@@ -3,6 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { ListExercisesQueryDto } from './dto/list-exercises-query.dto';
 
+const CATALOG_COLUMNS =
+  'id, external_id, name, body_part, target_muscle, secondary_muscles, equipment, difficulty, gif_url, featured_rank';
+const CATALOG_PAGE_SIZE = 1000;
+
 @Injectable()
 export class ExercisesService {
   private supabase: SupabaseClient;
@@ -66,6 +70,27 @@ export class ExercisesService {
       .order('featured_rank', { ascending: true });
     if (error) throw error;
     return { items: data ?? [] };
+  }
+
+  /**
+   * The whole catalog in one answer, without the long `instructions` text
+   * (~420 KB for 1,500 exercises). The app keeps this copy on the phone so
+   * the exercise picker — list, search and filters — works without network.
+   */
+  async catalog() {
+    const items: unknown[] = [];
+    // PostgREST caps a single answer (1,000 rows by default): read in pages
+    for (let from = 0; ; from += CATALOG_PAGE_SIZE) {
+      const { data, error } = await this.supabase
+        .from('exercises')
+        .select(CATALOG_COLUMNS)
+        .order('id', { ascending: true })
+        .range(from, from + CATALOG_PAGE_SIZE - 1);
+      if (error) throw error;
+      items.push(...(data ?? []));
+      if (!data || data.length < CATALOG_PAGE_SIZE) break;
+    }
+    return { items, count: items.length };
   }
 
   async byId(id: string) {

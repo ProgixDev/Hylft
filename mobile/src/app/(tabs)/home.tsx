@@ -51,6 +51,9 @@ import { useTheme } from "../../contexts/ThemeContext";
 import { useGenderedImages } from "../../hooks/useGenderedImages";
 import { api } from "../../services/api";
 import { hasProEntitlement } from "../../services/revenueCatBilling";
+import { useAdminRoutines, useMyRoutines } from "../../hooks/queries/routines";
+import { usePendingWorkouts } from "../../hooks/usePendingWorkouts";
+import { useRefetchOnFocus } from "../../hooks/useRefetchOnFocus";
 import { ApiRoutine, mapRoutine } from "../../utils/routineMapper";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -292,7 +295,14 @@ export default function Home() {
   const genderedImages = useGenderedImages();
   const [selectedBodyFocus, setSelectedBodyFocus] = useState(0);
   const [homeTab, setHomeTab] = useState<"history" | "home">("home");
-  const [userRoutines, setUserRoutines] = useState<ApiRoutine[]>([]);
+  // Routines are kept on the phone, so the home cards also work offline
+  const myRoutinesQuery = useMyRoutines();
+  const adminRoutinesQuery = useAdminRoutines();
+  const userRoutines = useMemo(
+    () => myRoutinesQuery.data ?? [],
+    [myRoutinesQuery.data],
+  );
+  useRefetchOnFocus(myRoutinesQuery.refetch);
   const [carouselRoutineIds, setCarouselRoutineIds] = useState<string[]>([]);
   const sessionsScrollX = useSharedValue(0);
   const sessionsScrollRef = useRef<ScrollView>(null);
@@ -302,12 +312,31 @@ export default function Home() {
     },
   });
   const [isRoutinePickerVisible, setIsRoutinePickerVisible] = useState(false);
-  const [trainedDayKeys, setTrainedDayKeys] = useState<Set<string>>(
+  const [serverTrainedDayKeys, setTrainedDayKeys] = useState<Set<string>>(
     () => new Set(),
   );
+  // A workout finished offline counts as a trained day before it is synced
+  const pendingWorkouts = usePendingWorkouts();
+  const trainedDayKeys = useMemo(() => {
+    if (pendingWorkouts.length === 0) return serverTrainedDayKeys;
+    const keys = new Set(serverTrainedDayKeys);
+    pendingWorkouts.forEach((w) => keys.add(w.date.slice(0, 10)));
+    return keys;
+  }, [serverTrainedDayKeys, pendingWorkouts]);
   const [displayName, setDisplayName] = useState("");
   const [isProModalVisible, setIsProModalVisible] = useState(false);
-  const [adminRoutines, setAdminRoutines] = useState<HomeRoutineGroup>({});
+  const adminRoutines = useMemo(
+    () =>
+      (adminRoutinesQuery.data ?? []).reduce<HomeRoutineGroup>((acc, routine) => {
+        const category = routine.category ?? "";
+        const subCategory = routine.sub_category ?? "";
+        if (!category || !subCategory) return acc;
+        if (!acc[category]) acc[category] = {};
+        acc[category][subCategory] = routine;
+        return acc;
+      }, {}),
+    [adminRoutinesQuery.data],
+  );
   const [dailyStepsGoal, setDailyStepsGoal] = useState(10000);
 
   const now = new Date();
@@ -351,13 +380,6 @@ export default function Home() {
           // ignore
         }
 
-        try {
-          const routinesRes = await api.getRoutines();
-          if (!isMounted) return;
-          setUserRoutines(Array.isArray(routinesRes) ? routinesRes : []);
-        } catch (error) {
-          console.warn("[Home] load routines failed:", error);
-        }
 
         try {
           const today = new Date();
@@ -394,35 +416,6 @@ export default function Home() {
       };
     }, []),
   );
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const loadAdminRoutines = async () => {
-      try {
-        const res = (await api.getAdminRoutines()) as ApiRoutine[];
-        if (!isMounted) return;
-
-        const grouped = (res ?? []).reduce<HomeRoutineGroup>((acc, routine) => {
-          const category = routine.category ?? "";
-          const subCategory = routine.sub_category ?? "";
-          if (!category || !subCategory) return acc;
-          if (!acc[category]) acc[category] = {};
-          acc[category][subCategory] = routine;
-          return acc;
-        }, {});
-
-        setAdminRoutines(grouped);
-      } catch (error) {
-        console.warn("[Home] load admin routines failed:", error);
-      }
-    };
-
-    loadAdminRoutines();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
 
   const routineById = useMemo(() => {
     const map = new Map<string, ApiRoutine>();

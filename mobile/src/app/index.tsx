@@ -22,9 +22,9 @@ export default function Index() {
           setDestination("/onboarding");
           return;
         }
-        // Auto-login is always active, so user should always exist after loading
-        // Navigate to home directly, skipping all auth screens
-        setDestination("/(tabs)/home");
+        // Signed out: go straight to the public flow instead of flashing the
+        // home tab first (the root layout would redirect there anyway)
+        setDestination(user ? "/(tabs)/home" : "/get-started/language");
       } catch (error) {
         console.error("Error checking auth status:", error);
         setDestination("/(tabs)/home");

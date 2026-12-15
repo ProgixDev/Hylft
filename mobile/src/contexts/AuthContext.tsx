@@ -1,10 +1,19 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Session, User } from "@supabase/supabase-js";
+import { isAuthRetryableFetchError, Session, User } from "@supabase/supabase-js";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { api } from "../services/api";
 import { clearAllCachedHistory } from "../services/foodHistoryCache";
+import { clearOfflineCopies, setOfflineCopyUser } from "../services/offlineCopy";
+import { clearQueryCache } from "../services/queryClient";
 import { supabase } from "../services/supabase";
 
 export interface UserProfile {
@@ -45,9 +54,6 @@ interface AuthContextType {
 
 const ONBOARDING_KEY = "@hylift_onboarding_completed";
 const GET_STARTED_COMPLETED_KEY = "@hylift_get_started_completed";
-
-const AUTO_LOGIN_EMAIL = "medabderraouf.zouaid@gmail.com";
-const AUTO_LOGIN_PASSWORD = "Raouf2003@";
 
 const getStartedCompletedKey = (userId: string) =>
   `${GET_STARTED_COMPLETED_KEY}:${userId}`;
@@ -90,6 +96,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (writes.length > 0) await AsyncStorage.multiSet(writes);
   };
 
+  // Offline copies of read requests are per user. A layout effect runs before
+  // every other effect of the same render, so the data effects that react to
+  // a sign-in (nutrition, health, …) already find their copies.
+  const sessionUserId = session?.user?.id ?? null;
+  useLayoutEffect(() => {
+    setOfflineCopyUser(sessionUserId);
+  }, [sessionUserId]);
+
   const refreshUserProfile = useCallback(async (): Promise<UserProfile | null> => {
     if (!session) return null;
     try {
@@ -111,19 +125,57 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [session, refreshUserProfile]);
 
-  const clearLocalAuthState = async () => {
-    // Keep this scoped to Supabase auth keys so we do not wipe unrelated app data.
+  const getSupabaseAuthKeys = async () => {
     const keys = await AsyncStorage.getAllKeys();
-    const supabaseAuthKeys = keys.filter(
+    return keys.filter(
       (key) => key.startsWith("sb-") && key.includes("-auth-token"),
     );
+  };
+
+  const clearLocalAuthState = async () => {
+    // Keep this scoped to Supabase auth keys so we do not wipe unrelated app data.
+    const supabaseAuthKeys = await getSupabaseAuthKeys();
     if (supabaseAuthKeys.length > 0) {
       await AsyncStorage.multiRemove(supabaseAuthKeys);
     }
   };
 
+  // The session as last saved on the phone, read without any network call.
+  // Its access token may be expired; the refresh token is what keeps the user
+  // signed in, and autoRefreshToken renews the session once online.
+  const readStoredSession = async (): Promise<Session | null> => {
+    try {
+      const [key] = (await getSupabaseAuthKeys()).filter(
+        (k) => k.endsWith("-auth-token"),
+      );
+      if (!key) return null;
+      const raw = await AsyncStorage.getItem(key);
+      const stored = raw ? (JSON.parse(raw) as Session) : null;
+      return stored?.user && stored.refresh_token ? stored : null;
+    } catch {
+      return null;
+    }
+  };
+
   useEffect(() => {
+    // Same user and token: keep the current object so effects don't re-run
+    const applySession = (next: Session | null) =>
+      setSession((prev) =>
+        prev?.access_token === next?.access_token && prev?.user?.id === next?.user?.id
+          ? prev
+          : next,
+      );
+
     const bootstrapSession = async () => {
+      // Open the app at once from the stored session. getSession() below can
+      // take up to 30 s when the token is expired and there is no network
+      // (it retries the refresh), which is the normal case in a gym.
+      const stored = await readStoredSession();
+      if (stored) {
+        setSession(stored);
+        setIsLoading(false);
+      }
+
       try {
         const {
           data: { session: s },
@@ -140,24 +192,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             await clearLocalAuthState();
             await supabase.auth.signOut({ scope: "local" });
             setSession(null);
+          } else if (isAuthRetryableFetchError(error)) {
+            // Network problem, not an auth problem: never sign out offline.
+            // The stored session set above stays in place.
+            console.warn("[Auth] Offline at startup, using stored session");
           } else {
             throw error;
           }
-        } else if (s) {
-          setSession(s);
         } else {
-          console.log("[Auth] No session found, attempting auto-login...");
-          const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
-            email: AUTO_LOGIN_EMAIL,
-            password: AUTO_LOGIN_PASSWORD,
-          });
-          if (signInError) {
-            console.error("[Auth] Auto-login failed", signInError);
-            setSession(null);
-          } else if (signInData.session) {
-            console.log("[Auth] Auto-login successful");
-            setSession(signInData.session);
-          }
+          applySession(s);
         }
       } catch (err) {
         console.error("[Auth] Failed to restore session", err);
@@ -171,7 +214,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, s) => {
+    } = supabase.auth.onAuthStateChange((event, s) => {
+      // bootstrapSession owns the initial state; INITIAL_SESSION is null when
+      // offline with an expired token and would otherwise sign the user out.
+      if (event === "INITIAL_SESSION") return;
       setSession(s);
     });
 
@@ -239,6 +285,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = async () => {
     await supabase.auth.signOut();
     await clearAllCachedHistory();
+    await clearQueryCache();
+    await clearOfflineCopies();
   };
 
   const hasCompletedOnboarding = async () => {

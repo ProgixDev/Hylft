@@ -15,6 +15,7 @@ import { Theme } from "../constants/themes";
 import { useNutrition } from "../contexts/NutritionContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { api } from "../services/api";
+import { toLocalDateKey } from "../utils/dateFormatter";
 
 interface HistoryDay {
   date: string;
@@ -47,7 +48,7 @@ function formatDate(iso: string, isFr: boolean): string {
 function shiftISODate(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().split("T")[0];
+  return toLocalDateKey(d);
 }
 
 export default function AlimentationHistory() {

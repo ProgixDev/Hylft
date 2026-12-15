@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Image } from "expo-image";
+import ExerciseGif from "../../components/ui/ExerciseGif";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,9 +29,19 @@ import {
   PlayerSet,
   useActiveWorkout,
 } from "../../contexts/ActiveWorkoutContext";
+import { useAuth } from "../../contexts/AuthContext";
 import { useTheme } from "../../contexts/ThemeContext";
-import { api } from "../../services/api";
-import { findExerciseByNameExerciseDb } from "../../services/exerciseDbApi";
+import {
+  fetchExerciseByExternalId,
+  findExerciseByNameExerciseDb,
+} from "../../services/exerciseDbApi";
+import { useOutboxItems } from "../../services/outbox";
+import { useExercisePRs } from "../../hooks/queries/workouts";
+import {
+  mergePRs,
+  prsFromWorkoutPayloads,
+  type PRMap,
+} from "../../utils/personalRecords";
 import { translateExerciseName } from "../../utils/exerciseTranslator";
 
 const WARMUP_COLOR = "#F5A524";
@@ -67,11 +77,11 @@ export default function WorkoutPlayerScreen() {
       if (ex.gifUrl) return;
       try {
         // Try fetching by ID first (reliable), fall back to name search
-        const byId = await api.getExerciseByExternalId(ex.id).catch(() => null);
+        const byId = await fetchExerciseByExternalId(ex.id);
         if (cancelled) return;
         if (byId?.gif_url) {
           updateGuidedExercise(ex.id, {
-            gifUrl: byId.gif_url,
+            gifUrl: byId.gif_url ?? undefined,
             bodyPart: byId.body_part,
             target: byId.target_muscle,
             equipment: byId.equipment,
@@ -94,23 +104,32 @@ export default function WorkoutPlayerScreen() {
   }, [guidedPlayer?.exercises.length]);
 
   // ── PR detection ──────────────────────────────────────────────────
-  const [exercisePRs, setExercisePRs] = useState<
-    Record<string, { bestWeight: number; bestReps: number }>
-  >({});
+  // Records = last known from the server (kept on the phone) + workouts still
+  // waiting to sync + records set during this session
+  const { user } = useAuth();
+  const namesKey = guidedPlayer?.exercises.map((ex) => ex.name).join("\u0001") ?? "";
+  const prNames = useMemo(() => (namesKey ? namesKey.split("\u0001") : []), [namesKey]);
+  const prQuery = useExercisePRs(prNames);
+  const pendingWorkouts = useOutboxItems(user?.id, "workout.create");
+  const [sessionPRs, setSessionPRs] = useState<PRMap>({});
+  const exercisePRs = useMemo<PRMap>(
+    () =>
+      // No baseline from the server yet: don't announce records we can't be sure of
+      prQuery.data
+        ? mergePRs(
+            prQuery.data,
+            prsFromWorkoutPayloads(
+              pendingWorkouts.map((i) => i.payload),
+              prNames,
+            ),
+            sessionPRs,
+          )
+        : {},
+    [prQuery.data, pendingWorkouts, prNames, sessionPRs],
+  );
   const [prSetIds, setPrSetIds] = useState<Set<string>>(new Set());
   const [prToast, setPrToast] = useState<string | null>(null);
   const prToastAnim = useRef(new Animated.Value(0)).current;
-
-  // Fetch all-time PRs for exercises in this routine
-  useEffect(() => {
-    if (!guidedPlayer) return;
-    let cancelled = false;
-    const names = guidedPlayer.exercises.map((ex) => ex.name);
-    api.getExercisePRs(names).then((prs) => {
-      if (!cancelled) setExercisePRs(prs);
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [guidedPlayer?.routineId]);
 
   // Show PR toast with auto-dismiss
   const showPrToast = useCallback((exerciseName: string, type: "weight" | "reps") => {
@@ -149,17 +168,11 @@ export default function WorkoutPlayerScreen() {
       isPR = true;
       showPrToast(exercise.name, "weight");
       // Update local PR so subsequent sets compare against new best
-      setExercisePRs((prev) => ({
-        ...prev,
-        [exercise.name]: { ...prev[exercise.name], bestWeight: kg },
-      }));
+      setSessionPRs((prev) => mergePRs(prev, { [exercise.name]: { bestWeight: kg, bestReps: 0 } }));
     } else if (reps > pr.bestReps && reps > 0) {
       isPR = true;
       showPrToast(exercise.name, "reps");
-      setExercisePRs((prev) => ({
-        ...prev,
-        [exercise.name]: { ...prev[exercise.name], bestReps: reps },
-      }));
+      setSessionPRs((prev) => mergePRs(prev, { [exercise.name]: { bestWeight: 0, bestReps: reps } }));
     }
 
     if (isPR) {
@@ -192,10 +205,18 @@ export default function WorkoutPlayerScreen() {
   }, [pauseWorkout]);
 
   const handleCompletionFinish = useCallback(async () => {
+    try {
+      // Stored on the phone first, sent to the server when online
+      await endGuidedRoutine(true);
+    } catch (err) {
+      // Could not even store it locally: keep the session, nothing is lost
+      console.warn("[WorkoutPlayer] Save failed:", err);
+      Alert.alert(t("workout.saveFailedTitle"), t("workout.saveFailedMessage"));
+      return;
+    }
     setCompletionVisible(false);
-    await endGuidedRoutine(true);
     router.replace("/(tabs)/workout" as any);
-  }, [endGuidedRoutine, router]);
+  }, [endGuidedRoutine, router, t]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -489,23 +510,19 @@ function ExerciseCard({
           onPress={() => exercise.gifUrl && setGifModalVisible(true)}
           activeOpacity={0.85}
         >
-          {exercise.gifUrl ? (
-            <Image
-              source={{
-                uri: exercise.gifUrl,
-                headers: { "User-Agent": "Mozilla/5.0" },
-              }}
-              style={styles.thumb}
-              contentFit="cover"
-              transition={150}
-            />
-          ) : (
-            <Ionicons
-              name="barbell-outline"
-              size={22}
-              color={theme.foreground.gray}
-            />
-          )}
+          <ExerciseGif
+            uri={exercise.gifUrl}
+            style={styles.thumb}
+            contentFit="cover"
+            transition={150}
+            fallback={
+              <Ionicons
+                name="barbell-outline"
+                size={22}
+                color={theme.foreground.gray}
+              />
+            }
+          />
         </TouchableOpacity>
         <Text style={styles.exerciseName} numberOfLines={2}>
           {displayName}
@@ -671,16 +688,11 @@ function ExerciseCard({
             <Text style={styles.gifModalTitle} numberOfLines={2}>
               {displayName}
             </Text>
-            {exercise.gifUrl ? (
-              <Image
-                source={{
-                  uri: exercise.gifUrl,
-                  headers: { "User-Agent": "Mozilla/5.0" },
-                }}
-                style={styles.gifModalImage}
-                contentFit="contain"
-              />
-            ) : null}
+            <ExerciseGif
+              uri={exercise.gifUrl}
+              style={styles.gifModalImage}
+              contentFit="contain"
+            />
             <TouchableOpacity
               style={styles.gifModalCloseBtn}
               onPress={() => setGifModalVisible(false)}
