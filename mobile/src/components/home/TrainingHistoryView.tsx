@@ -111,7 +111,11 @@ function initialOf(name: string | null | undefined) {
   return s.charAt(0).toUpperCase();
 }
 
-export default function TrainingHistoryView() {
+/**
+ * `refreshSignal`: increase it to reload the first page (pull-to-refresh on
+ * the home screen). The list stays on screen while it reloads.
+ */
+export default function TrainingHistoryView({ refreshSignal = 0 }: { refreshSignal?: number }) {
   const { t, i18n } = useTranslation();
   const { theme } = useTheme();
   const router = useRouter();
@@ -205,6 +209,24 @@ export default function TrainingHistoryView() {
   useEffect(() => {
     void loadFirstPage();
   }, [loadFirstPage]);
+
+  useEffect(() => {
+    if (refreshSignal === 0) return;
+    let active = true;
+    (api.getWorkoutsHistory(PAGE_SIZE, null) as Promise<HistoryResponse>)
+      .then((res) => {
+        if (!active) return;
+        setSessions(res?.items ?? []);
+        setCursor(res?.nextCursor ?? null);
+        setStatus("ready");
+      })
+      .catch(() => {
+        // Keep what is shown; the offline note / pill already tells why
+      });
+    return () => {
+      active = false;
+    };
+  }, [refreshSignal]);
 
   // Workouts saved offline: shown first with a badge until the server has them
   const pendingItems = useOutboxItems(user?.id, "workout.create");

@@ -16,6 +16,7 @@ import {
   ImageBackground,
   Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   View,
@@ -50,6 +51,8 @@ import { useNutrition } from "../../contexts/NutritionContext";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useGenderedImages } from "../../hooks/useGenderedImages";
 import { api } from "../../services/api";
+import { kickSync } from "../../services/syncEngine";
+import { toLocalDateKey } from "../../utils/dateFormatter";
 import { hasProEntitlement } from "../../services/revenueCatBilling";
 import { useAdminRoutines, useMyRoutines } from "../../hooks/queries/routines";
 import { usePendingWorkouts } from "../../hooks/usePendingWorkouts";
@@ -282,7 +285,7 @@ export default function Home() {
   const router = useRouter();
   const { theme, themeType } = useTheme();
   const { t } = useTranslation();
-  const { goals, todaySummary } = useNutrition();
+  const { goals, todaySummary, refresh: refreshNutrition } = useNutrition();
   const {
     todaySteps,
     todayCaloriesBurned,
@@ -303,6 +306,8 @@ export default function Home() {
     [myRoutinesQuery.data],
   );
   useRefetchOnFocus(myRoutinesQuery.refetch);
+  const refetchMyRoutines = myRoutinesQuery.refetch;
+  const refetchAdminRoutines = adminRoutinesQuery.refetch;
   const [carouselRoutineIds, setCarouselRoutineIds] = useState<string[]>([]);
   const sessionsScrollX = useSharedValue(0);
   const sessionsScrollRef = useRef<ScrollView>(null);
@@ -348,6 +353,34 @@ export default function Home() {
     }, [refreshHealthToday]),
   );
 
+  // Days of the current week with at least one workout
+  const loadWeek = useCallback(async () => {
+    try {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const dayOfWeek = (today.getDay() + 6) % 7; // 0 = Monday, ..., 6 = Sunday
+      const monday = new Date(today);
+      monday.setDate(today.getDate() - dayOfWeek);
+      const sunday = new Date(monday);
+      sunday.setDate(monday.getDate() + 6);
+      const res = await api.getWorkoutsRange(toLocalDateKey(monday), toLocalDateKey(sunday));
+      const list = Array.isArray(res)
+        ? res
+        : Array.isArray((res as any)?.items)
+          ? (res as any).items
+          : [];
+      const keys = new Set<string>();
+      for (const w of list as Array<{ date?: string }>) {
+        if (typeof w.date === "string" && w.date.length >= 10) {
+          keys.add(w.date.slice(0, 10));
+        }
+      }
+      setTrainedDayKeys(keys);
+    } catch (error) {
+      console.warn("[Home] load workouts range failed:", error);
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       let isMounted = true;
@@ -381,41 +414,32 @@ export default function Home() {
         }
 
 
-        try {
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
-          const dayOfWeek = (today.getDay() + 6) % 7; // 0 = Monday, ..., 6 = Sunday
-          const monday = new Date(today);
-          monday.setDate(today.getDate() - dayOfWeek);
-          const sunday = new Date(monday);
-          sunday.setDate(monday.getDate() + 6);
-          const startStr = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, "0")}-${String(monday.getDate()).padStart(2, "0")}`;
-          const endStr = `${sunday.getFullYear()}-${String(sunday.getMonth() + 1).padStart(2, "0")}-${String(sunday.getDate()).padStart(2, "0")}`;
-          const res = await api.getWorkoutsRange(startStr, endStr);
-          if (!isMounted) return;
-          const list = Array.isArray(res)
-            ? res
-            : Array.isArray((res as any)?.items)
-              ? (res as any).items
-              : [];
-          const keys = new Set<string>();
-          for (const w of list as Array<{ date?: string }>) {
-            if (typeof w.date === "string" && w.date.length >= 10) {
-              keys.add(w.date.slice(0, 10));
-            }
-          }
-          setTrainedDayKeys(keys);
-        } catch (error) {
-          console.warn("[Home] load workouts range failed:", error);
-        }
+        await loadWeek();
       };
 
       loadHome();
       return () => {
         isMounted = false;
       };
-    }, []),
+    }, [loadWeek]),
   );
+
+  // ── Pull to refresh: everything shown on this screen, and send what waits
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [historyRefreshSignal, setHistoryRefreshSignal] = useState(0);
+  const onRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    kickSync(true);
+    setHistoryRefreshSignal((n) => n + 1);
+    await Promise.allSettled([
+      refreshHealthToday(),
+      refreshNutrition(),
+      refetchMyRoutines(),
+      refetchAdminRoutines(),
+      loadWeek(),
+    ]);
+    setIsRefreshing(false);
+  }, [refreshHealthToday, refreshNutrition, refetchMyRoutines, refetchAdminRoutines, loadWeek]);
 
   const routineById = useMemo(() => {
     const map = new Map<string, ApiRoutine>();
@@ -690,6 +714,14 @@ export default function Home() {
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: 90 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={onRefresh}
+            tintColor={theme.primary.main}
+            colors={[theme.primary.main]}
+          />
+        }
       >
         {/* ── Header ──────────────────────────────────────────────── */}
         <AnimatedSection delay={0}>
@@ -972,7 +1004,7 @@ export default function Home() {
 
         {homeTab === "history" && (
           <AnimatedSection delay={620}>
-            <TrainingHistoryView />
+            <TrainingHistoryView refreshSignal={historyRefreshSignal} />
           </AnimatedSection>
         )}
 
