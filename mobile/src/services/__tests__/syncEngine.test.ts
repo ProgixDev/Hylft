@@ -12,10 +12,13 @@ jest.mock("@react-native-community/netinfo", () => ({
   addEventListener: jest.fn(() => jest.fn()),
 }));
 jest.mock("../api", () => ({
-  api: { addWorkout: jest.fn(), addMeal: jest.fn() },
+  api: { addWorkout: jest.fn(), addMeal: jest.fn(), upsertAlimentationDaily: jest.fn() },
 }));
 
 const addWorkout = api.addWorkout as jest.MockedFunction<typeof api.addWorkout>;
+const upsertDaily = api.upsertAlimentationDaily as jest.MockedFunction<
+  typeof api.upsertAlimentationDaily
+>;
 const U = "user-1";
 const workout = (id: string) => ({
   id,
@@ -31,6 +34,7 @@ async function settle() {
 beforeEach(async () => {
   await AsyncStorage.clear();
   addWorkout.mockReset();
+  upsertDaily.mockReset();
 });
 
 afterEach(() => {
@@ -181,6 +185,49 @@ describe("syncEngine", () => {
     expect(stillQueued).toBe(true);
     expect(received).toEqual({ id: "a", name: "from server" });
     expect(await outbox.list(U)).toHaveLength(0); // removed right after
+  });
+
+  it("sends the latest values of a day once, however many times it changed", async () => {
+    upsertDaily.mockResolvedValue({});
+    const daily = (water_ml: number) => ({
+      id: "daily:2026-12-15",
+      type: "daily.upsert" as const,
+      payload: { date: "2026-12-15", water_ml },
+    });
+    await outbox.upsert(U, daily(250));
+    await outbox.upsert(U, daily(500));
+    await outbox.upsert(U, daily(750));
+
+    startSync(U);
+    await settle();
+
+    expect(upsertDaily).toHaveBeenCalledTimes(1);
+    expect(upsertDaily).toHaveBeenCalledWith({ date: "2026-12-15", water_ml: 750 });
+    expect(await outbox.list(U)).toHaveLength(0);
+  });
+
+  it("does not lose a change made while the previous value was being sent", async () => {
+    let finishFirst: (v: unknown) => void = () => {};
+    upsertDaily
+      .mockImplementationOnce(() => new Promise((r) => (finishFirst = r)))
+      .mockResolvedValue({});
+    const daily = (water_ml: number) => ({
+      id: "daily:2026-12-15",
+      type: "daily.upsert" as const,
+      payload: { date: "2026-12-15", water_ml },
+    });
+    await outbox.upsert(U, daily(250));
+
+    startSync(U);
+    await settle(); // 250 is on its way
+    await outbox.upsert(U, daily(500)); // user taps again
+    finishFirst({});
+    await settle();
+
+    expect(upsertDaily.mock.calls.map((c) => (c[0] as { water_ml: number }).water_ml)).toEqual([
+      250, 500,
+    ]);
+    expect(await outbox.list(U)).toHaveLength(0);
   });
 
   it("a failing listener does not affect the queue", async () => {

@@ -10,7 +10,12 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
  * sent to the server, which makes resending it harmless.
  */
 
-export type OutboxType = "workout.create" | "meal.create";
+/**
+ * - `*.create`: a new row; the item id is the row id, so resending is harmless.
+ * - `daily.upsert`: the day's water / weight / notes. One item per day, always
+ *   holding the latest values (see outbox.upsert).
+ */
+export type OutboxType = "workout.create" | "meal.create" | "daily.upsert";
 
 export type OutboxItem = {
   /** = the row id sent to the server (UUID v4) */
@@ -28,6 +33,12 @@ export type OutboxItem = {
   lastError?: string;
   /** failed = the server refused it for good; needs a user decision */
   status: "pending" | "failed";
+  /**
+   * Bumped each time upsert() changes the payload. The sync engine removes an
+   * item only if this is unchanged since it read it, so a change made while
+   * the previous values were being sent is never lost.
+   */
+  rev?: number;
 };
 
 const keyFor = (userId: string) => `@hylift_outbox_v1:${userId}`;
@@ -105,13 +116,59 @@ export const outbox = {
     });
   },
 
-  /** Returns true when the item was still in the queue. */
-  remove(userId: string, id: string): Promise<boolean> {
+  /**
+   * Latest-value-wins write for data that is set, not added (water, weight,
+   * notes of a day). Merges `payload` into the pending item with the same id,
+   * or creates it. A refused item becomes pending again with the new values.
+   */
+  upsert(
+    userId: string,
+    item: { id: string; type: OutboxType; payload: Record<string, unknown> },
+  ): Promise<OutboxItem> {
     return withLock(async () => {
       const items = await read(userId);
-      const next = items.filter((i) => i.id !== id);
-      if (next.length === items.length) return false;
-      await write(userId, next);
+      const existing = items.find((i) => i.id === item.id);
+      const entry: OutboxItem = existing
+        ? {
+            ...existing,
+            payload: { ...existing.payload, ...item.payload },
+            rev: (existing.rev ?? 0) + 1,
+            attempts: 0,
+            nextAttemptAt: 0,
+            status: "pending",
+            lastError: undefined,
+          }
+        : {
+            ...item,
+            userId,
+            createdAt: new Date().toISOString(),
+            attempts: 0,
+            nextAttemptAt: 0,
+            status: "pending",
+            rev: 1,
+          };
+      await write(
+        userId,
+        existing ? items.map((i) => (i.id === item.id ? entry : i)) : [...items, entry],
+      );
+      return entry;
+    });
+  },
+
+  /**
+   * Returns true when the item was removed. With `rev`, the item is removed
+   * only if it has not changed since that revision was read.
+   */
+  remove(userId: string, id: string, rev?: number): Promise<boolean> {
+    return withLock(async () => {
+      const items = await read(userId);
+      const target = items.find((i) => i.id === id);
+      if (!target) return false;
+      if (rev !== undefined && target.rev !== rev) return false;
+      await write(
+        userId,
+        items.filter((i) => i.id !== id),
+      );
       return true;
     });
   },

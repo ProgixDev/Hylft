@@ -22,6 +22,12 @@ const titleOf = (item: OutboxItem) =>
     (item.type === "meal.create" ? item.payload.food_name : item.payload.name) ?? "",
   );
 
+const KIND: Record<OutboxItem["type"], { icon: keyof typeof Ionicons.glyphMap; label: string }> = {
+  "workout.create": { icon: "barbell-outline", label: "offline.issues.workout" },
+  "meal.create": { icon: "restaurant-outline", label: "offline.issues.meal" },
+  "daily.upsert": { icon: "water-outline", label: "offline.issues.daily" },
+};
+
 /**
  * Workouts / meals the server refused. They are still on the phone: the user
  * can send them again or delete them. Nothing is ever dropped silently.
@@ -71,13 +77,12 @@ export default function SyncIssuesModal({ visible, userId, items, onClose }: Pro
               <View key={item.id} style={styles.item}>
                 <View style={styles.itemHead}>
                   <Ionicons
-                    name={item.type === "meal.create" ? "restaurant-outline" : "barbell-outline"}
+                    name={KIND[item.type]?.icon ?? "alert-circle-outline"}
                     size={16}
                     color={theme.foreground.white}
                   />
                   <Text style={styles.itemTitle} numberOfLines={1}>
-                    {titleOf(item) ||
-                      t(item.type === "meal.create" ? "offline.issues.meal" : "offline.issues.workout")}
+                    {titleOf(item) || t(KIND[item.type]?.label ?? "offline.issues.title")}
                   </Text>
                   <Text style={styles.itemDate}>{String(item.payload.date ?? "")}</Text>
                 </View>

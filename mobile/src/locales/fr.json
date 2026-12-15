@@ -3009,7 +3009,8 @@
       "meal": "Repas",
       "retry": "Réessayer",
       "deleteTitle": "Supprimer cet élément ?",
-      "deleteMessage": "Il sera supprimé du téléphone et ne sera jamais envoyé."
+      "deleteMessage": "Il sera supprimé du téléphone et ne sera jamais envoyé.",
+      "daily": "Eau, poids, notes"
     },
     "signOutPending": "{{count}} élément(s) pas encore envoyé(s). Ils resteront sur ce téléphone et seront envoyés à votre prochaine connexion avec ce compte."
   }

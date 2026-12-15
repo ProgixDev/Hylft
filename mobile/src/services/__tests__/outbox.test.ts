@@ -75,6 +75,44 @@ describe("outbox", () => {
     expect(keys.some((k) => k.startsWith("@hylift_outbox_v1:user-1:corrupt:"))).toBe(true);
   });
 
+  describe("upsert (latest value wins)", () => {
+    const daily = (payload: Record<string, unknown>) => ({
+      id: "daily:2026-12-15",
+      type: "daily.upsert" as const,
+      payload: { date: "2026-12-15", ...payload },
+    });
+
+    it("keeps one item per id and merges the fields", async () => {
+      await outbox.upsert(U1, daily({ water_ml: 250 }));
+      await outbox.upsert(U1, daily({ water_ml: 500 }));
+      await outbox.upsert(U1, daily({ weight_kg: 80 }));
+
+      const list = await outbox.list(U1);
+      expect(list).toHaveLength(1);
+      expect(list[0].payload).toEqual({ date: "2026-12-15", water_ml: 500, weight_kg: 80 });
+      expect(list[0].rev).toBe(3);
+    });
+
+    it("makes a refused item pending again with the new values", async () => {
+      await outbox.upsert(U1, daily({ water_ml: 250 }));
+      await outbox.update(U1, "daily:2026-12-15", { status: "failed", attempts: 2, lastError: "x" });
+      await outbox.upsert(U1, daily({ water_ml: 750 }));
+      expect((await outbox.list(U1))[0]).toMatchObject({ status: "pending", attempts: 0 });
+    });
+
+    it("is not removed if it changed since it was read", async () => {
+      const sent = await outbox.upsert(U1, daily({ water_ml: 250 }));
+      await outbox.upsert(U1, daily({ water_ml: 500 })); // changed while sending
+
+      expect(await outbox.remove(U1, sent.id, sent.rev)).toBe(false);
+      expect((await outbox.list(U1))[0].payload.water_ml).toBe(500);
+
+      const latest = (await outbox.list(U1))[0];
+      expect(await outbox.remove(U1, latest.id, latest.rev)).toBe(true);
+      expect(await outbox.list(U1)).toHaveLength(0);
+    });
+  });
+
   it("notifies subscribers on change", async () => {
     const listener = jest.fn();
     const unsubscribe = outbox.subscribe(listener);

@@ -3009,7 +3009,8 @@
       "meal": "Meal",
       "retry": "Try again",
       "deleteTitle": "Delete this item?",
-      "deleteMessage": "It will be removed from the phone and never sent."
+      "deleteMessage": "It will be removed from the phone and never sent.",
+      "daily": "Water, weight, notes"
     },
     "signOutPending": "{{count}} item(s) not sent yet. They stay on this phone and will be sent the next time you sign in with this account."
   }

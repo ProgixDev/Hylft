@@ -12,6 +12,13 @@ interface I18nContextType {
 
 const I18nContext = createContext<I18nContextType | undefined>(undefined);
 
+/**
+ * Translations are loaded asynchronously after mount. Everything below this
+ * provider renders once BEFORE they are ready: the other app-wide providers
+ * (auth, health, nutrition, active workout) must not call useTranslation() —
+ * it throws at that point and the app does not start. Screens are safe: the
+ * root layout only renders them once `isLoading` is false.
+ */
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [language, setLanguageState] = useState<Language>("en");
   const [isLoading, setIsLoading] = useState(true);

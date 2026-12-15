@@ -483,11 +483,17 @@ first) and are wiped on sign-out. React Query stays for routines and records.
 After an item syncs, `syncRefresh.ts` re-reads the lists it belongs to, so the
 copies on the phone include it the next time the app opens offline.
 
+**Water, weight and notes (added 15/12).** They also go through the outbox,
+as a `daily.upsert` item: one per day, always holding the latest values
+(`outbox.upsert`). An item changed while its previous values are being sent
+stays in the queue (`rev`) and goes out again, so the last value always wins.
+The screen shows the server's values with the pending ones on top, including
+after a reload or restart. This also fixes two existing defects: changing
+water then weight within 400 ms sent only the weight, and a new note could be
+sent as an empty list.
+
 **Known gaps**
 
-- Water, body weight and notes on the nutrition tab are still sent directly:
-  changed offline, they show on screen but are **not saved**. Not in the agreed
-  scope; they should either be queued like meals or disabled offline.
 - A pending meal has no "waiting to sync" badge on the nutrition tab (pending
   workouts have one in the history).
 - Deleting a workout or meal that is already on the server needs a connection

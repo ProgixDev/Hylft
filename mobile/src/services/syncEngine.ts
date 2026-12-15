@@ -20,6 +20,8 @@ import { outbox, type OutboxItem, type OutboxType } from "./outbox";
 const handlers: Record<OutboxType, (payload: Record<string, unknown>) => Promise<unknown>> = {
   "workout.create": (payload) => api.addWorkout(payload),
   "meal.create": (payload) => api.addMeal(payload),
+  "daily.upsert": (payload) =>
+    api.upsertAlimentationDaily(payload as Parameters<typeof api.upsertAlimentationDaily>[0]),
 };
 
 const BASE_DELAY_MS = 2_000;
@@ -112,8 +114,10 @@ async function drain(forUser: string) {
       }
     });
     // If removing fails, the item is simply sent again later, which is
-    // harmless (same id = same row).
-    await outbox.remove(forUser, next.id);
+    // harmless (same id = same row). An item changed while it was being sent
+    // (rev moved on) stays in the queue and goes out again with its new values.
+    const removed = await outbox.remove(forUser, next.id, next.rev);
+    if (!removed) tried.delete(next.id);
   }
 }
 

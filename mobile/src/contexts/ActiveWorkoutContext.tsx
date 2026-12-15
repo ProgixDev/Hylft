@@ -8,7 +8,8 @@ import React, {
   useState,
 } from "react";
 import * as Crypto from "expo-crypto";
-import { useTranslation } from "react-i18next";
+/* eslint-disable import/no-named-as-default-member */
+import i18n from "i18next";
 import { Alert, AppState } from "react-native";
 import { Routine } from "../data/mockData";
 import {
@@ -203,7 +204,6 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
     null,
   );
   const [restTimerMinimized, setRestTimerMinimized] = useState(false);
-  const { t } = useTranslation();
   const startTimeRef = useRef<number>(0);
   const timingRef = useRef<WorkoutTiming>(NEW_TIMING);
   const hasWorkout = activeWorkout !== null;
@@ -284,11 +284,9 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
 
   // Reopen a session that was in progress when the app was killed
   const activeWorkoutRef = useRef<ActiveWorkout | null>(null);
-  const tRef = useRef(t);
   useEffect(() => {
     activeWorkoutRef.current = activeWorkout;
-    tRef.current = t;
-  }, [activeWorkout, t]);
+  }, [activeWorkout]);
 
   useEffect(() => {
     if (!userId) {
@@ -327,15 +325,22 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
       };
 
       if (Date.now() - stored.savedAt > STALE_SESSION_MS) {
-        const tr = tRef.current;
-        Alert.alert(tr("workout.resumeTitle"), tr("workout.resumeMessage"), [
-          {
-            text: tr("workout.resumeDiscard"),
-            style: "destructive",
-            onPress: () => void clearActiveWorkout(userId),
-          },
-          { text: tr("workout.resumeContinue"), onPress: () => resume(true) },
-        ]);
+        // i18n.t at call time, never useTranslation() here: this provider
+        // renders before translations are loaded (see I18nContext). This can
+        // also run before they are ready, so wait for them.
+        const ask = () => {
+          const tr = (key: string) => i18n.t(key);
+          Alert.alert(tr("workout.resumeTitle"), tr("workout.resumeMessage"), [
+            {
+              text: tr("workout.resumeDiscard"),
+              style: "destructive",
+              onPress: () => void clearActiveWorkout(userId),
+            },
+            { text: tr("workout.resumeContinue"), onPress: () => resume(true) },
+          ]);
+        };
+        if (i18n.isInitialized) ask();
+        else i18n.on("initialized", ask);
       } else {
         resume(false);
       }
@@ -343,7 +348,6 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
     return () => {
       cancelled = true;
     };
-    // Runs once per signed-in user (a language change must not ask twice)
   }, [userId]);
 
   // ── Persistent workout notification ────────────────────────────────
