@@ -4,6 +4,7 @@ import { focusManager, QueryClient } from "@tanstack/react-query";
 import Constants from "expo-constants";
 import { AppState, type AppStateStatus } from "react-native";
 import { HttpError, onReconnect } from "./network";
+import { onItemSynced } from "./syncEngine";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PERSIST_PREFIX = "@hylift_rq";
@@ -42,7 +43,35 @@ const persister = experimental_createQueryPersister({
   // A new app version may change response shapes: start from a clean cache
   buster: Constants.expoConfig?.version ?? "dev",
   filters: { predicate: (query) => query.meta?.persist === true },
+  // The built-in refresh after a restore calls query.fetch() without catching
+  // its failure: offline, that is an unhandled promise rejection for every
+  // restored query. restoreThenRefresh below does it safely instead.
+  refetchOnRestore: false,
 });
+
+/**
+ * Serve the copy saved on the phone first, then refresh it in the background
+ * when it is stale. A failed refresh (offline) just leaves the copy in place.
+ */
+const restoreThenRefresh: typeof persister.persisterFn = async (queryFn, ctx, query) => {
+  let calledNetwork = false;
+  const data = await persister.persisterFn(
+    (context) => {
+      calledNetwork = true;
+      return queryFn(context);
+    },
+    ctx,
+    query,
+  );
+  if (!calledNetwork) {
+    // Restored from the phone. The persister puts back the original
+    // dataUpdatedAt in a timer of its own; this one runs right after it.
+    setTimeout(() => {
+      if (query.isStale()) query.fetch().catch(() => {});
+    }, 0);
+  }
+  return data;
+};
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -50,7 +79,7 @@ export const queryClient = new QueryClient({
       // Run the query even when offline so cached data is restored and our own
       // fetch layer decides what "offline" means (NetInfo is unreliable).
       networkMode: "offlineFirst",
-      persister: persister.persisterFn,
+      persister: restoreThenRefresh,
       gcTime: 7 * DAY_MS,
       staleTime: 30_000,
       // Network failures are not retried here: the cached data is shown and
@@ -91,9 +120,15 @@ export function startQuerySync() {
   const unsubscribeReconnect = onReconnect(() => {
     void queryClient.invalidateQueries({ refetchType: "active" });
   });
+  // A workout or meal saved offline reached the server: server data changed
+  // (history, routine completion count, daily totals)
+  const unsubscribeSynced = onItemSynced(() => {
+    void queryClient.invalidateQueries({ refetchType: "active" });
+  });
   collectPersistedGarbage();
   return () => {
     appState.remove();
     unsubscribeReconnect();
+    unsubscribeSynced();
   };
 }

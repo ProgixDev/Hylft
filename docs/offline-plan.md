@@ -346,11 +346,11 @@ above **~2 MB fail to read** (CursorWindow limit). The design stays well under b
 | Key | Expected size | Hard cap |
 |---|---|---|
 | React Query persisted cache (allow-list, 4.4) | 300–800 KB | **1.5 MB** — above it, drop history pages first |
-| Exercise library (300 records) | ~300 KB | 300 records |
+| Exercise catalog (all 1,500, no instructions) | ~420 KB in 4 keys | — |
 | Outbox | ~5 KB per workout | warn in UI above 200 items |
 | Active workout | < 50 KB | — |
 | Existing keys (settings, food history, onboarding…) | < 200 KB | — |
-| **Total** | **≈ 1–1.5 MB** | **< 3 MB** |
+| **Total** | **≈ 1.2–1.7 MB** | **< 3 MB** |
 
 - Persister serialises to **one key per query** (custom persister on
   `createAsyncStoragePersister` with per-query keys), not one giant blob, so no
@@ -437,10 +437,30 @@ Each phase is shippable on its own and leaves the app better than before.
 
 ### Phase 2 — Routines, exercises, images (≈ 2–2.5 days) · F3, F4, F5
 
-- [ ] Routines + routine detail via React Query (persisted)
-- [ ] Exercise library (300 records), offline picker with local search, offline detail
-- [ ] `expo-image` disk cache for all exercise media; prefetch rules (or file fallback)
-- [ ] Last-known PRs in the workout player
+- [x] Routines (mine, back-office programs, detail) via React Query, persisted; refreshed after edits and after each sync
+- [x] **Whole exercise catalog on the phone** instead of a 300-record library (see below); offline list, search and filters
+- [x] One `<ExerciseGif>` component for all exercise media (placeholder instead of a blank square, retries when back online); prefetch of featured (Wi-Fi) and routine GIFs
+- [x] Last-known PRs in the workout player, merged with workouts still waiting to sync
+- [ ] **Device check** (cannot be done from here): GIFs prefetched then shown offline on iOS and Android; iOS image cache drops entries after about a week — if that hurts in practice, store the files ourselves (`exerciseGifSource()` is the single place to change)
+
+**Design change vs revision 2 — full catalog.** The catalog is only 1,500
+exercises: 420 KB without the `instructions` text (which the app never shows).
+So the phone keeps all of it (`services/exerciseCatalog.ts`, 4 keys of about
+110 KB, refreshed weekly through the new `GET /exercises/catalog`) and the
+picker works fully offline — list, search, body-part and equipment filters —
+with **no change to the picker screen**: `exerciseDbApi.ts` answers from the
+phone whenever the server cannot be reached. The server stays the source when
+online. Offline search also matches the French name shown in the app, which
+the server search does not.
+
+**Found on the way**
+
+- The cache library's own "refresh after restore" throws an uncaught error
+  when offline. Replaced by `restoreThenRefresh` in `queryClient.ts`; the
+  restart / offline / refresh behaviour is covered by tests.
+- `GET /exercises/body-parts` and `/equipments` read every row without paging;
+  if PostgREST caps answers at 1,000 rows (its default), values that only
+  appear in the last 500 exercises would be missing. Not verified, not changed.
 
 ### Phase 3 — History, profile, meals (≈ 1.5–2 days) · F6, F7
 

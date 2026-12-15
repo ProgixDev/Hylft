@@ -13,6 +13,16 @@ import {
   translateExerciseTerm,
 } from "../utils/exerciseTranslator";
 import { api } from "./api";
+import {
+  bodyPartsFromCatalog,
+  equipmentsFromCatalog,
+  featuredFromCatalog,
+  listCatalog,
+  loadExerciseCatalog,
+  searchCatalog,
+  type CatalogExercise,
+} from "./exerciseCatalog";
+import { getNetworkStatus } from "./network";
 
 export type Difficulty = "beginner" | "intermediate" | "advanced";
 
@@ -43,15 +53,36 @@ type BackendExercise = {
   id: string;
   external_id: string;
   name: string;
-  name_fr: string | null;
   body_part: string;
   target_muscle: string;
   secondary_muscles: string[] | null;
   equipment: string;
   difficulty: Difficulty | null;
   gif_url: string | null;
-  instructions: string[] | null;
 };
+
+// ─── Offline fallback ────────────────────────────────────────────────────────
+// The whole catalog is kept on the phone (see exerciseCatalog.ts). The server
+// stays the source when it answers; when it does not, the same question is
+// answered from that copy, so the picker keeps working without network.
+
+async function withOfflineCatalog<T>(
+  online: () => Promise<T>,
+  offline: (catalog: CatalogExercise[]) => T,
+): Promise<T> {
+  // Already known offline: answer at once instead of waiting for a timeout
+  if (getNetworkStatus() === "offline") {
+    const catalog = await loadExerciseCatalog();
+    if (catalog.length > 0) return offline(catalog);
+  }
+  try {
+    return await online();
+  } catch (err) {
+    const catalog = await loadExerciseCatalog();
+    if (catalog.length > 0) return offline(catalog);
+    throw err;
+  }
+}
 
 // ─── Cache & throttle ────────────────────────────────────────────────────────
 
@@ -170,7 +201,7 @@ export async function fetchExercisesExerciseDb(options?: {
   const cached = getCached<ExerciseDbResponse>(key);
   if (cached) return cached;
 
-  try {
+  const fromServer = async (): Promise<ExerciseDbResponse> => {
     let allItems: BackendExercise[] = [];
     let lastCursor: string | null = null;
 
@@ -218,6 +249,26 @@ export async function fetchExercisesExerciseDb(options?: {
       nextCursor: lastCursor,
     };
     return setCached(key, data);
+  };
+
+  const fromPhone = (catalog: CatalogExercise[]): ExerciseDbResponse => {
+    const page = listCatalog(catalog, {
+      cursor,
+      limit: safeLimit,
+      bodyParts: bodyPartList,
+      equipments: equipmentList,
+      excludeFeatured,
+    });
+    return {
+      exercises: page.items.map(mapExercise),
+      totalExercises: catalog.length,
+      hasMore: !!page.nextCursor,
+      nextCursor: page.nextCursor,
+    };
+  };
+
+  try {
+    return await withOfflineCatalog(fromServer, fromPhone);
   } catch (err) {
     console.error("listExercises failed:", err);
     return { exercises: [], totalExercises: 0, hasMore: false, nextCursor: null };
@@ -228,8 +279,13 @@ export async function fetchFeaturedExercises(): Promise<ExerciseDbExercise[]> {
   const cached = getCached<ExerciseDbExercise[]>("featured");
   if (cached) return cached;
   try {
-    const res: { items: BackendExercise[] } = await api.listFeaturedExercises();
-    return setCached("featured", (res.items ?? []).map(mapExercise));
+    return await withOfflineCatalog(
+      async () => {
+        const res: { items: BackendExercise[] } = await api.listFeaturedExercises();
+        return setCached("featured", (res.items ?? []).map(mapExercise));
+      },
+      (catalog) => featuredFromCatalog(catalog).map(mapExercise),
+    );
   } catch (err) {
     console.error("listFeaturedExercises failed:", err);
     return [];
@@ -250,12 +306,16 @@ export async function searchExercisesExerciseDb(
   if (cached) return cached;
 
   try {
-    const res: { items: BackendExercise[] } = await api.listExercises({
-      search: normalized,
-      limit: 50,
-    });
-    const exercises = (res.items ?? []).map(mapExercise);
-    return setCached(key, exercises);
+    return await withOfflineCatalog(
+      async () => {
+        const res: { items: BackendExercise[] } = await api.listExercises({
+          search: normalized,
+          limit: 50,
+        });
+        return setCached(key, (res.items ?? []).map(mapExercise));
+      },
+      (catalog) => searchCatalog(catalog, normalized, 50).map(mapExercise),
+    );
   } catch (err) {
     console.error("search exercises failed:", err);
     throw err;
@@ -306,15 +366,37 @@ export async function findExerciseByNameExerciseDb(
   }
 }
 
+/**
+ * One exercise by its ExerciseDB id (raw fields). Answered from the phone
+ * when the server cannot be reached; null when unknown.
+ */
+export async function fetchExerciseByExternalId(
+  externalId: string,
+): Promise<Pick<BackendExercise, "gif_url" | "body_part" | "target_muscle" | "equipment"> | null> {
+  try {
+    return await withOfflineCatalog(
+      () => api.getExerciseByExternalId(externalId),
+      (catalog) => catalog.find((r) => r.external_id === externalId) ?? null,
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function getAvailableBodyPartsExerciseDb(): Promise<string[]> {
   const key = "bodyparts_list";
   const cached = getCached<string[]>(key);
   if (cached) return cached;
+  // Remove "upper arms" — grouped under "lower arms" which displays as "Bras"
+  const withoutUpperArms = (items: string[]) => items.filter((bp) => bp !== "upper arms");
   try {
-    const res: { items: string[] } = await api.getExerciseBodyParts();
-    // Remove "upper arms" — grouped under "lower arms" which displays as "Bras"
-    const items = (res.items ?? []).filter((bp) => bp !== "upper arms");
-    return setCached(key, items);
+    return await withOfflineCatalog(
+      async () => {
+        const res: { items: string[] } = await api.getExerciseBodyParts();
+        return setCached(key, withoutUpperArms(res.items ?? []));
+      },
+      (catalog) => withoutUpperArms(bodyPartsFromCatalog(catalog)),
+    );
   } catch (err) {
     console.error("body parts list failed:", err);
     return [];
@@ -335,13 +417,20 @@ export async function getAvailableEquipmentsExerciseDb(): Promise<string[]> {
   const key = "equipments_list";
   const cached = getCached<string[]>(key);
   if (cached) return cached;
-  try {
-    const res: { items: string[] } = await api.getExerciseEquipments();
-    const items = res.items ?? [];
+  const withRequired = (items: string[]) => {
     for (const eq of REQUIRED_EQUIPMENTS) {
       if (!items.includes(eq)) items.push(eq);
     }
-    return setCached(key, items);
+    return items;
+  };
+  try {
+    return await withOfflineCatalog(
+      async () => {
+        const res: { items: string[] } = await api.getExerciseEquipments();
+        return setCached(key, withRequired(res.items ?? []));
+      },
+      (catalog) => withRequired(equipmentsFromCatalog(catalog)),
+    );
   } catch (err) {
     console.error("equipments list failed:", err);
     return [];

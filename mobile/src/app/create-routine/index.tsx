@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
+import ExerciseGif from "../../components/ui/ExerciseGif";
 import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
@@ -23,7 +24,9 @@ import { Theme } from "../../constants/themes";
 import { useCreateRoutine } from "../../contexts/CreateRoutineContext";
 import { useTheme } from "../../contexts/ThemeContext";
 import { RoutineExercise, SetTarget } from "../../data/mockData";
+import { routineKeys } from "../../hooks/queries/routines";
 import { api } from "../../services/api";
+import { queryClient } from "../../services/queryClient";
 import { supabase } from "../../services/supabase";
 import { FONTS } from "../../constants/fonts";
 import { Asset } from "expo-asset";
@@ -215,6 +218,8 @@ export default function CreateRoutineScreen() {
       } else {
         await api.createRoutine(payload);
       }
+      // Refresh the routine lists kept on the phone
+      void queryClient.invalidateQueries({ queryKey: routineKeys.all });
     } catch (error: any) {
       setIsSavingRoutine(false);
       Alert.alert(
@@ -540,25 +545,21 @@ function ExerciseSummaryCard({
       <View style={styles.exerciseCardAccent} />
 
       <View style={styles.exerciseGifWrap}>
-        {exercise.gifUrl ? (
-          <Image
-            source={{
-              uri: exercise.gifUrl,
-              headers: { "User-Agent": "Mozilla/5.0" },
-            }}
-            style={styles.exerciseGif}
-            contentFit="cover"
-            transition={200}
-          />
-        ) : (
-          <View style={[styles.exerciseGif, styles.exerciseGifPlaceholder]}>
-            <Ionicons
-              name="barbell-outline"
-              size={26}
-              color={theme.foreground.gray}
-            />
-          </View>
-        )}
+        <ExerciseGif
+          uri={exercise.gifUrl}
+          style={styles.exerciseGif}
+          contentFit="cover"
+          transition={200}
+          fallback={
+            <View style={[styles.exerciseGif, styles.exerciseGifPlaceholder]}>
+              <Ionicons
+                name="barbell-outline"
+                size={26}
+                color={theme.foreground.gray}
+              />
+            </View>
+          }
+        />
         <View style={styles.exerciseIndexBadge}>
           <Text style={styles.exerciseIndexText}>{index + 1}</Text>
         </View>
@@ -854,25 +855,21 @@ function ExerciseEditorSheet({
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.editorGifWrap}>
-            {exercise.gifUrl ? (
-              <Image
-                source={{
-                  uri: exercise.gifUrl,
-                  headers: { "User-Agent": "Mozilla/5.0" },
-                }}
-                style={styles.editorGif}
-                contentFit="contain"
-                transition={200}
-              />
-            ) : (
-              <View style={[styles.editorGif, styles.editorGifPlaceholder]}>
-                <Ionicons
-                  name="barbell-outline"
-                  size={48}
-                  color={theme.foreground.gray}
-                />
-              </View>
-            )}
+            <ExerciseGif
+              uri={exercise.gifUrl}
+              style={styles.editorGif}
+              contentFit="contain"
+              transition={200}
+              fallback={
+                <View style={[styles.editorGif, styles.editorGifPlaceholder]}>
+                  <Ionicons
+                    name="barbell-outline"
+                    size={48}
+                    color={theme.foreground.gray}
+                  />
+                </View>
+              }
+            />
           </View>
 
           {/* Sets stepper */}

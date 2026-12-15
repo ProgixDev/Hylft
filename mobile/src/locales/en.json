@@ -2994,6 +2994,11 @@
     "continue": "Continue"
   },
   "offline": {
-    "banner": "Offline · your data stays on this phone"
+    "banner": "Offline · your data stays on this phone",
+    "actionFailedTitle": "Action unavailable",
+    "needsConnection": "This action needs an internet connection.",
+    "actionFailedMessage": "Something went wrong. Please try again.",
+    "onlineOnly": "Available online",
+    "lastUpdated": "Updated {{when}}"
   }
 }

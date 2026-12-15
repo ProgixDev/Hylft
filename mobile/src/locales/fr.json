@@ -2994,6 +2994,11 @@
     "continue": "Continuer"
   },
   "offline": {
-    "banner": "Hors ligne · vos données restent sur le téléphone"
+    "banner": "Hors ligne · vos données restent sur le téléphone",
+    "actionFailedTitle": "Action impossible",
+    "needsConnection": "Cette action nécessite une connexion Internet.",
+    "actionFailedMessage": "Une erreur est survenue. Réessayez.",
+    "onlineOnly": "Disponible en ligne",
+    "lastUpdated": "Mis à jour {{when}}"
   }
 }

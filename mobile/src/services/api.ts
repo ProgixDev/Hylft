@@ -537,6 +537,8 @@ export const api = {
     return authFetch(`/exercises${s ? `?${s}` : ""}`);
   },
   listFeaturedExercises: () => authFetch("/exercises/featured"),
+  // Whole catalog without instructions, for the offline copy (one request)
+  getExerciseCatalog: () => authFetch("/exercises/catalog", { timeoutMs: 30_000 }),
   getExerciseBodyParts: () => authFetch("/exercises/body-parts"),
   getExerciseEquipments: () => authFetch("/exercises/equipments"),
   getExerciseById: (id: string) => authFetch(`/exercises/${id}`),

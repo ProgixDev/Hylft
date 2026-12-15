@@ -1,5 +1,4 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Image as ExpoImage } from "expo-image";
 import { useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -10,6 +9,7 @@ import {
   StyleSheet,
   View,
 } from "react-native";
+import ExerciseGif from "../ui/ExerciseGif";
 import { Text } from "../ui/ScaledText";
 import { useTranslation } from "react-i18next";
 
@@ -417,21 +417,20 @@ export default function TrainingHistoryView() {
               return (
                 <View key={idx} style={styles.exerciseRow}>
                   <View style={styles.exerciseThumb}>
-                    {ex.gif_url || ex.image_url ? (
-                      <ExpoImage
-                        source={{ uri: (ex.gif_url ?? ex.image_url) as string }}
-                        style={styles.exerciseImg}
-                        contentFit="cover"
-                        autoplay={false}
-                        transition={120}
-                      />
-                    ) : (
-                      <Ionicons
-                        name="barbell"
-                        size={20}
-                        color={theme.primary.main}
-                      />
-                    )}
+                    <ExerciseGif
+                      uri={ex.gif_url || ex.image_url}
+                      style={styles.exerciseImg}
+                      contentFit="cover"
+                      autoplay={false}
+                      transition={120}
+                      fallback={
+                        <Ionicons
+                          name="barbell"
+                          size={20}
+                          color={theme.primary.main}
+                        />
+                      }
+                    />
                   </View>
                   <Text style={styles.exerciseText} numberOfLines={1}>
                     {t("home.history.setsCount", {

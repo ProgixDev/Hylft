@@ -40,6 +40,7 @@ import {
 import { hasProEntitlement, initRevenueCat } from "../services/revenueCatBilling";
 import { clearPreloadCache, preloadAppData } from "../services/preloadCache";
 import { pingServer } from "../services/api";
+import { startExerciseCatalogSync } from "../services/exerciseCatalog";
 import { startNetworkMonitoring } from "../services/network";
 import { queryClient, startQuerySync } from "../services/queryClient";
 import { startSync } from "../services/syncEngine";
@@ -88,6 +89,12 @@ function AppContent() {
   useEffect(() => {
     if (!user?.id) return;
     return startSync(user.id);
+  }, [user?.id]);
+
+  // Keep a copy of the exercise catalog on the phone for the offline picker
+  useEffect(() => {
+    if (!user?.id) return;
+    return startExerciseCatalogSync();
   }, [user?.id]);
 
   useEffect(() => {

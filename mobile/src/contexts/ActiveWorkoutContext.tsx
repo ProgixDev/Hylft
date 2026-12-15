@@ -23,6 +23,7 @@ import {
   type StoredActiveWorkout,
   type WorkoutTiming,
 } from "../services/activeWorkoutStore";
+import { prefetchExerciseGifs, routineGifUrls } from "../services/exerciseMedia";
 import { outbox } from "../services/outbox";
 import { kickSync, onItemSynced } from "../services/syncEngine";
 import { estimateCaloriesBurned } from "../utils/calorieEstimator";
@@ -714,6 +715,8 @@ export const ActiveWorkoutProvider: React.FC<ActiveWorkoutProviderProps> = ({
         routineName: routine.name,
         exercises: buildPlayerExercises(routine),
       });
+      // Starting it now: make sure its GIFs are on the phone, on any connection
+      void prefetchExerciseGifs(routineGifUrls(routine.exercises));
       const workoutId = `workout-${Date.now()}`;
       setActiveWorkout({
         id: workoutId,

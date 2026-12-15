@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import React, { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
@@ -14,8 +14,9 @@ import { Text } from "../../components/ui/ScaledText";
 import { Theme } from "../../constants/themes";
 import { useActiveWorkout } from "../../contexts/ActiveWorkoutContext";
 import { useTheme } from "../../contexts/ThemeContext";
-import { Routine } from "../../data/mockData";
-import { api } from "../../services/api";
+import { useRoutine } from "../../hooks/queries/routines";
+import { useRefetchOnFocus } from "../../hooks/useRefetchOnFocus";
+import { NetworkError } from "../../services/network";
 import { formatDisplayDate } from "../../utils/dateFormatter";
 import {
   translateApiData,
@@ -24,7 +25,7 @@ import {
   translateRoutineDescription,
   translateRoutineName,
 } from "../../utils/exerciseTranslator";
-import { ApiRoutine, mapRoutine } from "../../utils/routineMapper";
+import { mapRoutine } from "../../utils/routineMapper";
 
 import { FONTS } from "../../constants/fonts";
 
@@ -62,38 +63,14 @@ export default function RoutineDetail() {
   const styles = createStyles(theme);
   const router = useRouter();
   const { startGuidedRoutine } = useActiveWorkout();
-  const [routine, setRoutine] = useState<Routine | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
-
-  const loadRoutine = useCallback(async () => {
-    if (!id) {
-      setRoutine(null);
-      setLoadFailed(true);
-      setIsLoading(false);
-      return;
-    }
-
-    setIsLoading(true);
-    setLoadFailed(false);
-
-    try {
-      const res = (await api.getRoutine(id)) as ApiRoutine;
-      setRoutine(mapRoutine(res));
-    } catch (error) {
-      console.warn("[RoutineDetail] load failed:", error);
-      setRoutine(null);
-      setLoadFailed(true);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [id]);
-
-  useFocusEffect(
-    useCallback(() => {
-      loadRoutine();
-    }, [loadRoutine]),
+  // Served from the phone when offline (see hooks/queries/routines.ts)
+  const routineQuery = useRoutine(id);
+  const routine = useMemo(
+    () => (routineQuery.data ? mapRoutine(routineQuery.data) : null),
+    [routineQuery.data],
   );
+  const isLoading = !!id && routineQuery.isPending;
+  useRefetchOnFocus(routineQuery.refetch);
 
   if (isLoading) {
     return (
@@ -103,7 +80,7 @@ export default function RoutineDetail() {
     );
   }
 
-  if (!routine || loadFailed) {
+  if (!routine) {
     return (
       <View style={[styles.container, styles.centered]}>
         <Ionicons
@@ -111,7 +88,11 @@ export default function RoutineDetail() {
           size={48}
           color={theme.foreground.gray}
         />
-        <Text style={styles.notFoundText}>{t("routines.routineNotFound")}</Text>
+        <Text style={styles.notFoundText}>
+          {routineQuery.error instanceof NetworkError
+            ? t("offline.needsConnection")
+            : t("routines.routineNotFound")}
+        </Text>
         <Pressable
           style={({ pressed }) => [
             styles.backFallback,
